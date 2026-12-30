@@ -83,6 +83,9 @@
 // This also includes mpconfigboard.h.
 #include "py/circuitpy_mpconfig.h"
 
+// All SAMD chips have less than 1 MB of RAM, so 16 bits are enough to count 16-byte blocks.
+#define MICROPY_GC_STACK_ENTRY_TYPE uint16_t
+
 // Definitions that can be overridden by mpconfigboard.h:
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
