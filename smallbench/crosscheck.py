@@ -89,7 +89,7 @@ def compare(fw, code, blocks, counts):
             renode[a] += times
     conditional = set()
     for i, a in enumerate(order):
-        if code[a].startswith("it") and set(code[a][1:]) <= set("te"):
+        if code[a].startswith("it") and set(code[a][1:]) <= {"t", "e"}:
             conditional.update(order[i + 1 : i + len(code[a])])
     handlers = [
         range(a & ~1, (a & ~1) + size) for a, size, _, name in fw.symbols if name in INTERRUPTS

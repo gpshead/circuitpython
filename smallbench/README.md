@@ -49,8 +49,9 @@ copied onto a fresh copy of that drive as `code.py`, and the board boots from re
 
 A benchmark is a file in `benchmarks/` with a function `bench()`. A comment `# files: a/b.mpy` puts
 that library from `lib/` on the drive, compiled by the `mpy-cross` of the tree being measured.
-`bm_*` come from `tests/perf_bench`. The two Adafruit drivers in `lib/` are unchanged from PyPI
-(adafruit-circuitpython-bme280 2.6.32 and adafruit-circuitpython-busdevice 5.2.17, MIT license).
+`bm_*` come from `tests/perf_bench`. The two Adafruit drivers in `lib/` are from PyPI
+(adafruit-circuitpython-bme280 2.6.32 and adafruit-circuitpython-busdevice 5.2.17, MIT license),
+with one spelling mistake in a docstring fixed.
 
 ## What the numbers mean
 

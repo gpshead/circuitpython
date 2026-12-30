@@ -32,7 +32,7 @@ class I2C_Impl:
 
 
 class SPI_Impl:
-    """Protocol implemenation for the SPI bus."""
+    """Protocol implementation for the SPI bus."""
 
     def __init__(
         self,
