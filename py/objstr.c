@@ -1358,6 +1358,12 @@ static vstr_t mp_obj_str_format_helper(const char *str, const char *top, int *ar
                 assert(conversion == 'r');
                 print_kind = PRINT_REPR;
             }
+            // CIRCUITPY-CHANGE: With no format_spec to apply, print straight into the result
+            // instead of making a string object first.
+            if (!format_spec) {
+                mp_obj_print_helper(&print, arg, print_kind);
+                continue;
+            }
             vstr_t arg_vstr;
             mp_print_t arg_print;
             vstr_init_print(&arg_vstr, 16, &arg_print);
