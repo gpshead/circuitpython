@@ -306,18 +306,23 @@ void storage_map_file_init(void) {
     #endif
 }
 
-// Start clusters of the files mapped since the VM started; a write to one of them is refused
-// until reload.
+#if CIRCUITPY_STORAGE_MAP_FILE
+// Start clusters of the files that storage.map_file() mapped since the VM started; a write to one
+// of them is refused until reload.
 MP_REGISTER_ROOT_POINTER(mp_obj_t storage_mapped_files);
+#endif
 
 #if CIRCUITPY_STORAGE_MAP_IMPORT
 // Readers of the .mpy files imported in place, linked through next_reader. They stay
-// until reload: their runs are in use.
+// until reload: their runs are in use, so a write to one of the files is refused.
 MP_REGISTER_ROOT_POINTER(void *storage_mapped_imports);
+static bool imports_use_blocks(uint32_t lba, uint32_t end);
 #endif
 
 void storage_map_file_reset(void) {
+    #if CIRCUITPY_STORAGE_MAP_FILE
     MP_STATE_VM(storage_mapped_files) = MP_OBJ_NULL;
+    #endif
     // A held workflow write may ask for a reload after the VM has already stopped. Drop
     // that request: left pending, it makes the BLE workflow drop its replies.
     MP_STATE_THREAD(mp_pending_exception) = MP_OBJ_NULL;
@@ -331,7 +336,11 @@ void storage_map_file_reset(void) {
     #endif
 }
 
+#if CIRCUITPY_STORAGE_MAP_FILE
 static bool mapped_files_contain(DWORD sclust) {
+    if (MP_STATE_VM(storage_mapped_files) == MP_OBJ_NULL) {
+        return false;
+    }
     mp_obj_list_t *mapped = MP_OBJ_TO_PTR(MP_STATE_VM(storage_mapped_files));
     for (size_t i = 0; i < mapped->len; i++) {
         if (MP_OBJ_SMALL_INT_VALUE(mapped->items[i]) == (mp_int_t)sclust) {
@@ -349,14 +358,18 @@ static void mapped_files_add(DWORD sclust) {
         mp_obj_list_append(MP_STATE_VM(storage_mapped_files), MP_OBJ_NEW_SMALL_INT(sclust));
     }
 }
+#endif
+
+static uint32_t cluster_to_sector(FATFS *fatfs, DWORD cluster) {
+    return fatfs->database + (cluster - 2) * fatfs->csize;
+}
 
 // Not inlined into its raising wrapper: the supervisor file writers call it too.
 MP_NOINLINE bool storage_map_file_in_use(fs_user_mount_t *vfs, const char *path) {
     // A bare fs_user_mount_t (e.g. an SD card mount) shares the supervisor_vfs_t
     // prefix, so the cast is safe. If CIRCUITPY is littlefs, the FAT mount can
     // never be the CIRCUITPY mount, so no mapped file can match either.
-    if (MP_STATE_VM(storage_mapped_files) == MP_OBJ_NULL ||
-        (supervisor_vfs_t *)vfs != filesystem_circuitpy()) {
+    if ((supervisor_vfs_t *)vfs != filesystem_circuitpy()) {
         return false;
     }
     FIL fp;
@@ -365,7 +378,18 @@ MP_NOINLINE bool storage_map_file_in_use(fs_user_mount_t *vfs, const char *path)
     }
     DWORD sclust = fp.obj.sclust;
     f_close(&fp);
-    return mapped_files_contain(sclust);
+    #if CIRCUITPY_STORAGE_MAP_IMPORT
+    uint32_t sector = cluster_to_sector(&vfs->fatfs, sclust);
+    if (imports_use_blocks(sector, sector + 1)) {
+        return true;
+    }
+    #endif
+    #if CIRCUITPY_STORAGE_MAP_FILE
+    if (mapped_files_contain(sclust)) {
+        return true;
+    }
+    #endif
+    return false;
 }
 
 void storage_map_file_check_writable(fs_user_mount_t *vfs, const char *path) {
@@ -407,7 +431,7 @@ int storage_map_runs(mp_obj_t file_in, storage_map_run_fn_t fn, void *ctx) {
     // mapping is not contiguous, e.g. at the seam of a drive that spans two flash partitions.
     size_t nruns = (size_t)((tbl[0] - 2) / 2);
     for (size_t i = 0; i < nruns && left > 0; i++) {
-        DWORD sector = fatfs->database + (tbl[2 + 2 * i] - 2) * fatfs->csize;
+        DWORD sector = cluster_to_sector(fatfs, tbl[2 + 2 * i]);
         FSIZE_t span = (FSIZE_t)tbl[1 + 2 * i] * fatfs->csize * FF_MIN_SS;
         if (span > left) {
             span = left;                        // the last run is clipped to the dir-entry size
@@ -483,14 +507,13 @@ typedef struct _map_reader_t {
     map_run_t runs[];
 } map_reader_t;
 
-static void count_run(void *ctx, const uint8_t *addr, size_t len, uint32_t block) {
-    (*(size_t *)ctx)++;
-}
-
 static void add_run(void *ctx, const uint8_t *addr, size_t len, uint32_t block) {
-    map_reader_t *r = ctx;
-    r->runs[r->run_count] = (map_run_t) {addr, len, block};
-    r->run_count++;
+    map_reader_t **reader = ctx;
+    size_t n = (*reader)->run_count;
+    map_reader_t *r = m_realloc(*reader, sizeof(map_reader_t) + (n + 1) * sizeof(map_run_t));
+    r->runs[n] = (map_run_t) {addr, len, block};
+    r->run_count = n + 1;
+    *reader = r;
 }
 
 // Steps to the next run when the current one is used up. False at the end of the file.
@@ -572,21 +595,14 @@ bool storage_map_file_reader(mp_reader_t *reader, qstr filename) {
         MP_OBJ_NEW_QSTR(MP_QSTR_rb),
     };
     mp_obj_t file = mp_vfs_open(MP_ARRAY_SIZE(args), &args[0], (mp_map_t *)&mp_const_empty_map);
-    map_reader_t *r = NULL;
-    size_t n = 0;
-    if (storage_map_runs(file, count_run, &n) == 0 && n > 0) {
-        r = m_new_obj_var(map_reader_t, runs, map_run_t, n);
-        r->cur = r->end = NULL;
-        r->next_run = r->run_count = 0;
-        storage_map_runs(file, add_run, r);
-        mapped_files_add(((pyb_file_obj_t *)MP_OBJ_TO_PTR(file))->fp.obj.sclust);
-        r->next_reader = MP_STATE_VM(storage_mapped_imports);
-        MP_STATE_VM(storage_mapped_imports) = r;
-    }
+    map_reader_t *r = m_malloc0(sizeof(map_reader_t));
+    bool mapped = storage_map_runs(file, add_run, &r) == 0 && r->run_count > 0;
     mp_stream_close(file);
-    if (r == NULL) {
+    if (!mapped) {
         return false;
     }
+    r->next_reader = MP_STATE_VM(storage_mapped_imports);
+    MP_STATE_VM(storage_mapped_imports) = r;
     reader->data = r;
     reader->readbyte = storage_map_reader_readbyte;
     reader->close = map_reader_close;
