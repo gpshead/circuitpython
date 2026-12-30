@@ -54,8 +54,6 @@
 #define MAP_CACHE_OFFSET(index) ((((uintptr_t)(index) >> 1) + ((uintptr_t)(index) >> 4)) % MICROPY_OPT_MAP_LOOKUP_CACHE_SIZE)
 // Gets the map cache entry for the corresponding index.
 #define MAP_CACHE_ENTRY(index) (MP_STATE_VM(map_lookup_cache)[MAP_CACHE_OFFSET(index)])
-// Retrieve the mp_obj_t at the location suggested by the cache.
-#define MAP_CACHE_GET(map, index) (&(map)->table[MAP_CACHE_ENTRY(index) % (map)->alloc])
 // Update the cache for this index.
 #define MAP_CACHE_SET(index, pos) MAP_CACHE_ENTRY(index) = (pos) & 0xff;
 #else
@@ -165,8 +163,10 @@ mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(mp_map_lookup)(mp_map_t * map, mp_obj_
 
     #if MICROPY_OPT_MAP_LOOKUP_CACHE
     // Try the cache for lookup or add-if-not-found.
-    if (lookup_kind != MP_MAP_LOOKUP_REMOVE_IF_FOUND && map->alloc) {
-        mp_map_elem_t *slot = MAP_CACHE_GET(map, index);
+    // CIRCUITPY-CHANGE: Skip a position outside this map, instead of dividing to bring it inside.
+    size_t cached_pos = MAP_CACHE_ENTRY(index);
+    if (lookup_kind != MP_MAP_LOOKUP_REMOVE_IF_FOUND && cached_pos < map->alloc) {
+        mp_map_elem_t *slot = &map->table[cached_pos];
         // Note: Just comparing key for value equality will have false negatives, but
         // these will be handled by the regular path below.
         if (slot->key == index) {
@@ -300,7 +300,11 @@ mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(mp_map_lookup)(mp_map_t * map, mp_obj_
         }
 
         // not yet found, keep searching in this table
-        pos = (pos + 1) % map->alloc;
+        // CIRCUITPY-CHANGE: Divide only at the end of the table, because Cortex-M0+ has no divide
+        // instruction.
+        if (++pos >= map->alloc) {
+            pos %= map->alloc;
+        }
 
         if (pos == start_pos) {
             // search got back to starting position, so index is not in table
@@ -404,7 +408,11 @@ mp_obj_t mp_set_lookup(mp_set_t *set, mp_obj_t index, mp_map_lookup_kind_t looku
         }
 
         // not yet found, keep searching in this table
-        pos = (pos + 1) % set->alloc;
+        // CIRCUITPY-CHANGE: Divide only at the end of the table, because Cortex-M0+ has no divide
+        // instruction.
+        if (++pos >= set->alloc) {
+            pos %= set->alloc;
+        }
 
         if (pos == start_pos) {
             // search got back to starting position, so index is not in table
