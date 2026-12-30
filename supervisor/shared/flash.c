@@ -125,7 +125,7 @@ static mp_uint_t flash_read_blocks(mp_obj_t self_in, uint8_t *dest, uint32_t blo
     return supervisor_flash_read_blocks(dest, block_num, num_blocks);
 }
 
-#if CIRCUITPY_STORAGE_MAP_FILE
+#if CIRCUITPY_STORAGE_MAP
 // The sector -> block translation of flash_read_blocks(); FatFs has already validated the
 // cluster chain, so every sector it hands over lies inside the volume.
 const uint8_t *supervisor_flash_xip_address(uint32_t fatfs_sector, uint32_t *contiguous) {

@@ -23,7 +23,7 @@ bool common_hal_storage_unsafe_disable_usb_drive(void);
 bool common_hal_storage_enable_usb_drive(void);
 
 mp_obj_t common_hal_storage_map_file(mp_obj_t file);
-#if CIRCUITPY_STORAGE_MAP_FILE
+#if CIRCUITPY_STORAGE_MAP
 struct _fs_user_mount_t;
 // Raises OSError if path on vfs is a file mapped since the VM started: a write would change
 // bytes in use.

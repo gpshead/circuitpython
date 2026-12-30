@@ -19,7 +19,7 @@
 #include "supervisor/filesystem.h"
 #include "supervisor/flash.h"
 #include "supervisor/shared/reload.h"
-#if CIRCUITPY_STORAGE_MAP_FILE
+#if CIRCUITPY_STORAGE_MAP
 #include "extmod/vfs_fat.h"
 #include "lib/oofatfs/ff.h"
 #include "py/objarray.h"
@@ -296,7 +296,7 @@ void common_hal_storage_erase_filesystem(bool extended) {
     // We won't actually get here, since we're resetting.
 }
 
-#if CIRCUITPY_STORAGE_MAP_FILE
+#if CIRCUITPY_STORAGE_MAP
 // Flash mappings can outlive the Python VM, so read this setting only at boot.
 static bool storage_map_file_enabled = true;
 
@@ -375,7 +375,7 @@ void storage_map_file_check_writable(fs_user_mount_t *vfs, const char *path) {
 }
 #endif
 
-#if CIRCUITPY_STORAGE_MAP_FILE
+#if CIRCUITPY_STORAGE_MAP
 int storage_map_runs(mp_obj_t file_in, storage_map_run_fn_t fn, void *ctx) {
     if (!storage_map_file_enabled) {
         return MP_EOPNOTSUPP;
@@ -430,7 +430,9 @@ int storage_map_runs(mp_obj_t file_in, storage_map_run_fn_t fn, void *ctx) {
     }
     return left != 0 ? MP_EIO : 0;              // chain shorter than the dir-entry size: corrupt
 }
+#endif
 
+#if CIRCUITPY_STORAGE_MAP_FILE
 static void append_view(void *views, const uint8_t *addr, size_t len, uint32_t block) {
     // read-only: a stray write raises instead of silently hitting the flash window
     mp_obj_list_append(MP_OBJ_FROM_PTR(views), mp_obj_new_memoryview('B', len, (void *)addr));

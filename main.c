@@ -81,7 +81,7 @@
 #include "shared-module/picogame/__init__.h"
 #endif
 
-#if CIRCUITPY_STORAGE_MAP_FILE
+#if CIRCUITPY_STORAGE_MAP
 #include "shared-bindings/storage/__init__.h"
 #endif
 
@@ -419,7 +419,7 @@ static void cleanup_after_vm(mp_obj_t exception) {
     bleio_user_reset();
     #endif
 
-    #if CIRCUITPY_STORAGE_MAP_FILE
+    #if CIRCUITPY_STORAGE_MAP
     storage_map_file_reset();
     #endif
 
@@ -1105,7 +1105,7 @@ int __attribute__((used)) main(void) {
         set_safe_mode(SAFE_MODE_NO_CIRCUITPY);
     }
 
-    #if CIRCUITPY_STORAGE_MAP_FILE
+    #if CIRCUITPY_STORAGE_MAP
     storage_map_file_init();
     #endif
 

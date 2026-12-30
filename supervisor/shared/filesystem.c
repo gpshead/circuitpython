@@ -14,7 +14,7 @@
 
 #include "shared/timeutils/timeutils.h"
 #include "supervisor/fatfs.h"
-#if CIRCUITPY_STORAGE_MAP_FILE
+#if CIRCUITPY_STORAGE_MAP
 #include "shared-bindings/storage/__init__.h"
 #include "supervisor/shared/reload.h"
 #endif
@@ -650,7 +650,7 @@ bool supervisor_vfs_supported(supervisor_vfs_t *vfs) {
     return filesystem_native_fatfs(vfs);
 }
 
-#if CIRCUITPY_STORAGE_MAP_FILE
+#if CIRCUITPY_STORAGE_MAP
 // The running program uses the file's flash bytes (storage.map_file() or an in-place .mpy
 // import). Stop it, so the workflow can try again once it is gone. The REPL can't be stopped
 // while it waits for input, so there the write just fails.
@@ -722,7 +722,7 @@ supervisor_fs_err_t supervisor_vfs_open_file(supervisor_vfs_t *vfs, const char *
         return SUPERVISOR_FS_IO;
     }
     #endif
-    #if CIRCUITPY_STORAGE_MAP_FILE
+    #if CIRCUITPY_STORAGE_MAP
     if ((flags & SUPERVISOR_FS_OPEN_WRITE) != 0 && storage_map_file_in_use(&vfs->fat, path)) {
         return mapped_file_error();
     }
@@ -982,7 +982,7 @@ supervisor_fs_err_t supervisor_vfs_unlink(supervisor_vfs_t *vfs, const char *pat
         return SUPERVISOR_FS_IO;
     }
     #endif
-    #if CIRCUITPY_STORAGE_MAP_FILE
+    #if CIRCUITPY_STORAGE_MAP
     if (storage_map_file_in_use(&vfs->fat, path)) {
         return mapped_file_error();             // its clusters would be reused while in use
     }
