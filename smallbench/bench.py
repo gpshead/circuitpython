@@ -23,6 +23,7 @@ import os
 import pathlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -49,17 +50,20 @@ BENCHMARKS = [p.stem for p in sorted((HERE / "benchmarks").glob("*.py")) if p.st
 # since the biggest can't be compiled within a SAMD21's heap.
 PERF_BENCH = {"bm_fannkuch": (50, 10), "bm_nqueens": (32, 10), "bm_wordcount": (50, 10)}
 
+# Bytes that --noise puts in the heap before a benchmark, which moves everything after them.
+SHIFTS = (16, 40, 100, 200, 300, 500, 900)
+
 FOOTER = """
 import gc
 gc.collect()
-print("@V free_before", gc.mem_free())
+print("@V used_before", gc.mem_alloc())
 print("@B {name}")
 _r = bench()
 print("@E {name}")
 print("@V result", _r)
 _r = None
 gc.collect()
-print("@V free_after", gc.mem_free())
+print("@V used_after", gc.mem_alloc())
 print("@Q")
 """
 PERF_ADAPTER = """
@@ -219,6 +223,35 @@ class Firmware:
             "sections": {k: v[0] for k, v in sections.items() if v[1] or k == ".text"},
         }
 
+    def free_to_the_byte(self, ram, used):
+        """Free heap when code.py starts, given a copy of the RAM and gc.mem_alloc().
+
+        gc.mem_free() counts the RAM that the heap hasn't claimed yet, but rounded down to 1/16 of
+        a power of two (tlsf_fit_size), so a small saving can show up as nothing or as 512 bytes.
+        This adds up the same memory without asking the firmware.
+        """
+        word = lambda a: int.from_bytes(ram[a - 0x20000000 :][:4], "little")
+        # The free blocks outside. The first one's size follows the allocator's control block.
+        control = word(self.address["heap"])
+        block = control + word(control + 20)
+        unclaimed = 0
+        while word(block) & ~3:
+            size = word(block) & ~3
+            if word(block) & 1:
+                unclaimed = max(unclaimed, size)
+            block += 4 + size
+        # The heap itself: a mp_state_mem_area_t starts with its table's address and length, and a
+        # few words later holds the ends of a pool with 64 bytes for each byte of that table.
+        words = [w for (w,) in struct.iter_unpack("<I", ram)]
+        pools = {
+            words[k]: words[k + 1] - words[k]
+            for i, (table, length) in enumerate(zip(words, words[1:-6]))
+            if 0x20000000 < table < 0x20000000 + len(ram) and 0 < length < len(ram) // 64
+            for k in range(i + 2, i + 6)
+            if table < words[k] < words[k + 1] == words[k] + 64 * length <= 0x20000000 + len(ram)
+        }
+        return sum(pools.values()) - used + unclaimed
+
 
 class Emulator:
     def __init__(self, renode, work):
@@ -253,7 +286,7 @@ class Emulator:
             if job.get("snapshot"):
                 script.insert(
                     -1,
-                    f'sysbus.probe SnapshotAtBegin "{job["snapshot"]}" 0x20000000 {fw.soc["ram"]:#x}',
+                    f'sysbus.probe SnapshotAt "{job.get("snapshot_at", "@B ")}" "{job["snapshot"]}" 0x20000000 {fw.soc["ram"]:#x}',
                 )
             if job.get("save"):
                 script.append(
@@ -406,8 +439,8 @@ def digest(events, name):
             figures["stack_from_reset"] = e["stack_before"]  # booting, compiling code.py, printing
         if "end" in e:
             figures.update(instructions=e["insns"], stack=e["stack"], ms=round(e["us"] / 1000, 3))
-    if "free_after" in figures:
-        figures["heap_kept"] = figures["free_before"] - figures["free_after"]
+    if "used_after" in figures:
+        figures["heap_kept"] = figures["used_after"] - figures["used_before"]
     if not any(line == "@Q" for line in lines):
         die(f"{name} failed:\n" + "\n".join(lines[-25:]))
     first = next(i for i, e in enumerate(events) if e.get("line", "").endswith(" output:"))
@@ -466,8 +499,32 @@ def measure(options):
             for name in names:
                 flash, spi = with_files(fw, drive, programs[name], work / f"{fw.board}-{name}")
                 for repeat in range(options.repeat):
+                    job = dict(
+                        fw=fw, name=name, repeat=repeat, flash=flash, spi=spi, profile=False
+                    )
+                    if name == "heap":
+                        job["snapshot"] = work / f"{fw.board}-heap-{repeat}"
+                        job["snapshot_at"] = "@V used"
+                    jobs.append(job)
+                for i, shift in enumerate(SHIFTS if options.noise and name != "heap" else ()):
+                    # Constants stay for as long as the module, and don't add a global variable.
+                    # Short ones are names: they renumber the program's own names, as a name added
+                    # to the firmware would, and so change which ones share a lookup cache slot.
+                    moved = dict(programs[name])
+                    extra = (
+                        "".join(f"len('_{n}')\n" for n in range(i)) + f"len(b'{'x' * shift}')\n"
+                    )
+                    moved["code.py"] = extra.encode() + moved["code.py"]
+                    image = with_files(fw, drive, moved, work / f"{fw.board}-{name}-{shift}")
                     jobs.append(
-                        dict(fw=fw, name=name, repeat=repeat, flash=flash, spi=spi, profile=False)
+                        dict(
+                            fw=fw,
+                            name=name,
+                            repeat=-shift,
+                            flash=image[0],
+                            spi=image[1],
+                            profile=False,
+                        )
                     )
                 if options.profile and name != "heap":
                     jobs.append(
@@ -501,6 +558,10 @@ def measure(options):
                 digest(results[fw.board, name, r], f"{fw.board} {name}")
                 for r in range(options.repeat)
             ]
+            if name == "heap":
+                for r, run_figures in enumerate(runs):
+                    ram = (work / f"{fw.board}-heap-{r}.ram").read_bytes()
+                    run_figures["free_unrounded"] = fw.free_to_the_byte(ram, run_figures["used"])
             figures[name] = runs[0]
             for other in runs[1:]:
                 if other != runs[0]:
@@ -509,6 +570,16 @@ def measure(options):
                         f"NOT REPEATABLE: {fw.board} {name}: {runs[0]} then {other}",
                         file=sys.stderr,
                     )
+            if options.noise and name != "heap":
+                moved = [
+                    digest(results[fw.board, name, -shift], f"{fw.board} {name}, {shift} bytes on")
+                    for shift in SHIFTS
+                ]
+                figures[name]["range"] = {
+                    key: [min(values), max(values)]
+                    for key in ("instructions", "stack", "heap_kept")
+                    for values in [[f[key] for f in runs[:1] + moved]]
+                }
             if options.profile and name != "heap":
                 (out / "profiles").mkdir(exist_ok=True)
                 e = results[fw.board, name, "profile"]
@@ -535,7 +606,7 @@ def measure(options):
     return 1 if differences else 0
 
 
-def cell(new, old, unit):
+def cell(new, old, unit, span=None):
     if new is None:
         return "–"
     if old is None:
@@ -544,7 +615,8 @@ def cell(new, old, unit):
         return f"{new:,} (same)"
     percent = 100 * (new - old) / old if unit == "%" and old else 0
     change = f"{percent:+.1f}%" if abs(percent) >= 0.05 else f"{new - old:+,}"
-    return f"{new:,} ({change})"
+    noise = " ~" if span and abs(new - old) <= span[1] - span[0] else ""
+    return f"{new:,} ({change}{noise})"
 
 
 def table(report, old=None):
@@ -557,11 +629,23 @@ def table(report, old=None):
         return v
 
     def row(label, path, unit=""):
-        return (
-            f"| {label} | "
-            + " | ".join(cell(value(report, b, *path), value(old, b, *path), unit) for b in boards)
-            + " |"
+        cells = (
+            cell(
+                value(report, b, *path),
+                value(old, b, *path),
+                unit,
+                value(old, b, *path[:-1], "range", path[-1]),
+            )
+            for b in boards
         )
+        return f"| {label} | " + " | ".join(cells) + " |"
+
+    def spread(name, board):
+        span = value(report, board, "benchmarks", name, "range", "instructions")
+        if not span:
+            return "–"
+        base = value(report, board, "benchmarks", name, "instructions")
+        return " to ".join(f"{100 * (end - base) / base:+.2f}%" for end in span)
 
     head = lambda title: [
         f"| {title} | " + " | ".join(boards) + " |",
@@ -570,6 +654,7 @@ def table(report, old=None):
     lines = head("Memory, bytes")
     lines += [
         row("Free heap when code.py starts", ("heap", "free")),
+        row("The same, to the byte", ("heap", "free_unrounded")),
         row("Largest single object", ("heap", "largest")),
         row("Heap kept by an imported .mpy driver", ("benchmarks", "import_mpy", "heap_kept")),
         row("Nested function calls possible", ("benchmarks", "recursion", "result")),
@@ -584,6 +669,9 @@ def table(report, old=None):
         lines += [row(n, ("benchmarks", n, "instructions"), "%") for n in names]
         lines += [""] + head("Deepest C stack, bytes")
         lines += [row(n, ("benchmarks", n, "stack")) for n in names]
+        if not old and any(spread(n, b) != "–" for n in names for b in boards):
+            lines += [""] + head("Instructions when only the layout changes")
+            lines += [f"| {n} | " + " | ".join(spread(n, b) for b in boards) + " |" for n in names]
     return "\n".join(lines) + "\n"
 
 
@@ -624,6 +712,11 @@ def main():
     )
     parser.add_argument(
         "--repeat", type=int, default=1, help="run each benchmark this many times and compare"
+    )
+    parser.add_argument(
+        "--noise",
+        action="store_true",
+        help="also run each benchmark with another layout, to see which changes mean nothing",
     )
     parser.add_argument(
         "--profile", action="store_true", help="also save instructions per function"

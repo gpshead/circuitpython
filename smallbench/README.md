@@ -21,6 +21,7 @@ checkout needs its own submodules.
 |---|---|
 | `--boards`, `--only` | A subset. `--only heap` gives just the memory figures |
 | `--repeat 2` | Runs everything twice, in separate emulators, and fails if anything differs |
+| `--noise` | Also runs each benchmark with seven other layouts: the heap shifted, and the program's names renumbered. `--compare` then puts a `~` on changes no bigger than that spread. Use it for the "old" side; it takes about eight times as long |
 | `--profile` | Also writes instructions per C function to `profiles/`, and the raw counts per block |
 | `--toolchain DIR` | Another compiler (or set `SMALLBENCH_TOOLCHAIN`) |
 | `--builds DIR --no-build` | Measure firmware that is already built, in `DIR/<board>/` |
@@ -56,9 +57,12 @@ that library from `lib/` on the drive, compiled by the `mpy-cross` of the tree b
 - **Instructions are not time.** They leave out flash wait states, load and branch cycles, and the
   caches. Compare a board only with itself.
 - On the Cortex-M4F, instructions skipped by an `IT` block count.
-- Counts repeat exactly. After an unrelated change, a benchmark that collects garbage can still
-  move by a few hundredths of a percent, because the collector treats any word that looks like a
-  pointer as one.
+- **Counts repeat exactly, but an unrelated change can still move them**, because it shifts where
+  things land in the heap, and which names share a slot in the lookup cache of builds that have it.
+  `--noise` measures how far: up to a few percent.
+- **Free heap moves in steps.** `gc.mem_free()` rounds the RAM that the heap hasn't claimed yet down
+  to 1/16 of a power of two, which is 512 bytes on these boards. So 100 saved bytes show up as
+  nothing or as 512. The row "The same, to the byte" leaves that rounding out.
 - No USB host is attached and I/O completes at once, so interrupt handlers hardly run. The stack
   figures don't include one.
 - The version string is held fixed (`CP_VERSION`), so that commits alone don't change the size.

@@ -47,9 +47,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             output.Dispose();
         }
 
-        // Save RAM and the registers at the first begin marker, for replay in another emulator.
-        public void SnapshotAtBegin(string path, ulong ram, int size)
+        // Save RAM and the registers once, when a line with this start has been printed.
+        public void SnapshotAt(string start, string path, ulong ram, int size)
         {
+            snapshotAt = start;
             snapshot = () =>
             {
                 File.WriteAllBytes(path + ".ram", machine.SystemBus.ReadBytes(ram, size));
@@ -97,6 +98,11 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 {
                     Start(full.Substring(3));
                 }
+                if(snapshot != null && full.StartsWith(snapshotAt))
+                {
+                    snapshot();
+                    snapshot = null;
+                }
                 if(full.StartsWith("@Q") || full.Contains("Code done running") || full.Contains("Code stopped"))
                 {
                     Done = true;
@@ -111,8 +117,6 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             Paint(sp - 64); // an interrupt's frame may already be below the stack pointer
             blocks.Clear();
             counting = true;
-            snapshot?.Invoke();
-            snapshot = null;
             if(profile)
             {
                 cpu.SetHookAtBlockBegin(OnBlock); // called with an address and a number of instructions
@@ -193,6 +197,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private readonly Dictionary<ulong, ulong> blocks = new Dictionary<ulong, ulong>();
         private StreamWriter output;
         private Action snapshot;
+        private string snapshotAt;
         private uint stackLow, stackTop;
         private bool counting, profile;
         private ulong startInsns;
