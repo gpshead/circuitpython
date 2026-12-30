@@ -1264,6 +1264,10 @@ bool vm_is_running(void) {
     return _vm_is_running;
 }
 
+bool program_is_running(void) {
+    return _current_executing_filename != NULL;
+}
+
 #ifndef NDEBUG
 static void MP_NORETURN __fatal_error(const char *msg) {
     #if CIRCUITPY_DEBUG == 0

@@ -398,5 +398,7 @@ extern mp_state_thread_t *mp_thread_get_state(void);
 
 // CIRCUITPY-CHANGE: defined in main.c
 bool vm_is_running(void);
+// True until boot.py, code.py or the REPL ends. The VM still closes files after that.
+bool program_is_running(void);
 
 #endif // MICROPY_INCLUDED_PY_MPSTATE_H

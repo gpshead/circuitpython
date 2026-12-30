@@ -79,6 +79,11 @@ bool usb_host_mode(void);
 void usb_set_host_mode(void);
 #endif
 
+// A host's write to an imported .mpy waits until the VM no longer runs it. Without an RTOS, TinyUSB
+// runs between the VM's bytecodes, so the write is answered "busy" and TinyUSB asks again until the
+// VM has stopped. An RTOS's USB task would spin on that, so there the write is held, and finished
+// when the VM has stopped. Include tusb.h before using this.
+#define CIRCUITPY_USB_MSC_BUSY_WRITES (CIRCUITPY_USB_MSC && CIRCUITPY_STORAGE_MAP_IMPORT && CFG_TUSB_OS == OPT_OS_NONE)
 
 // Propagate plug/unplug events to the MSC logic.
 #if CIRCUITPY_USB_DEVICE && CIRCUITPY_USB_MSC
@@ -97,8 +102,10 @@ void usb_msc_remount(fs_user_mount_t *fs_mount);
 // the drive writable to the host. Does not raise or allocate.
 bool usb_msc_holds_lock(fs_user_mount_t *vfs);
 
-// Finish a host write that waited for the VM to stop running the .mpy it overwrites.
+// Finish a host's write that was held while the VM still ran the .mpy it overwrites.
 void usb_msc_finish_deferred_write(void);
+// Whether a host's write that is answered "busy" has waited long enough for the program to clean up.
+bool usb_msc_write_overdue(void);
 #endif
 
 #if CIRCUITPY_USB_KEYBOARD_WORKFLOW

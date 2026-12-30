@@ -330,7 +330,7 @@ void storage_map_file_reset(void) {
     common_hal_mcu_disable_interrupts();        // the USB task may be checking the list
     MP_STATE_VM(storage_mapped_imports) = NULL;
     common_hal_mcu_enable_interrupts();
-    #if CIRCUITPY_USB_DEVICE && CIRCUITPY_USB_MSC
+    #if CIRCUITPY_USB_DEVICE && CIRCUITPY_USB_MSC && !CIRCUITPY_USB_MSC_BUSY_WRITES
     usb_msc_finish_deferred_write();            // the code it would have overwritten is gone
     #endif
     #endif
