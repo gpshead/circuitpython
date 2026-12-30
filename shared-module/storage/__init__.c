@@ -286,6 +286,10 @@ void common_hal_storage_erase_filesystem(bool extended) {
     #if CIRCUITPY_STORAGE_EXTEND
     supervisor_flash_set_extended(extended);
     #endif
+    #if CIRCUITPY_STORAGE_MAP_IMPORT
+    // The new files may use the blocks of an imported .mpy. It won't run again.
+    storage_map_file_reset();
+    #endif
     (void)filesystem_init(false, true);  // Force a re-format. Ignore failure.
     common_hal_mcu_on_next_reset(RUNMODE_NORMAL);
     common_hal_mcu_reset();
@@ -522,11 +526,8 @@ const uint8_t *storage_map_reader_try_read_rom(void *data, size_t len) {
     return addr;
 }
 
-bool storage_map_import_uses_blocks(uint32_t lba, uint32_t count) {
-    // A port that erases a whole sector while the VM can run rewrites the neighbours too.
-    const uint32_t sector = CIRCUITPY_STORAGE_MAP_GUARD_BLOCKS;
-    uint32_t end = (lba + count + sector - 1) / sector * sector;
-    lba -= lba % sector;
+// True if an imported .mpy uses any of the drive blocks from lba up to end.
+static bool imports_use_blocks(uint32_t lba, uint32_t end) {
     for (map_reader_t *r = MP_STATE_VM(storage_mapped_imports); r != NULL; r = r->next_reader) {
         for (size_t j = 0; j < r->run_count; j++) {
             const map_run_t *run = &r->runs[j];
@@ -536,6 +537,22 @@ bool storage_map_import_uses_blocks(uint32_t lba, uint32_t count) {
         }
     }
     return false;
+}
+
+bool storage_map_import_uses_blocks(uint32_t lba, uint32_t count) {
+    // A port that erases a whole sector while the VM can run rewrites the neighbours too.
+    const uint32_t sector = CIRCUITPY_STORAGE_MAP_GUARD_BLOCKS;
+    return imports_use_blocks(lba - lba % sector, (lba + count + sector - 1) / sector * sector);
+}
+
+bool storage_map_import_in_use(fs_user_mount_t *vfs, uint32_t sector, uint32_t count) {
+    if ((supervisor_vfs_t *)vfs != filesystem_circuitpy()) {
+        return false;
+    }
+    common_hal_mcu_disable_interrupts();        // the USB task may run beside the VM
+    bool in_use = imports_use_blocks(sector, sector + count);
+    common_hal_mcu_enable_interrupts();
+    return in_use;
 }
 
 static void map_reader_close(void *data) {

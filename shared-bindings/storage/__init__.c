@@ -22,6 +22,11 @@
 //| CircuitPython does not have an OS, so this module provides this functionality
 //| directly.
 //|
+//| Some boards run an imported ``.mpy`` file straight from flash instead of copying it into RAM.
+//| Until the next reload, opening such a file for writing or removing it raises ``OSError``
+//| ``EACCES``, and writing to it through a file that was opened before the import raises ``OSError``
+//| ``EIO``.
+//|
 //| For more information regarding using the `storage` module, refer to the `CircuitPython
 //| Essentials Learn guide
 //| <https://learn.adafruit.com/circuitpython-essentials/circuitpython-storage>`_.
