@@ -1,0 +1,30 @@
+flash: Memory.MappedMemory @ sysbus 0x08000000
+    size: 0x40000
+
+// Unique ID, flash size and calibration values, left erased.
+otp: Memory.MappedMemory @ sysbus 0x1FFF7000
+    size: 0x1000
+
+sram: Memory.MappedMemory @ sysbus 0x20000000
+    size: 0x10000
+
+dbgmcu: Memory.MappedMemory @ sysbus 0xE0042000
+    size: 0x1000
+
+nvic: IRQControllers.NVIC @ sysbus 0xE000E000
+    -> cpu@0
+    systickFrequency: 80000000
+    priorityMask: 0xF0
+
+cpu: CPU.CortexM @ sysbus
+    cpuType: "cortex-m4f"
+    nvic: nvic
+    PerformanceInMips: 80
+
+soc: Miscellaneous.Stm32l433Soc @ sysbus 0x40000000
+    flash: flash
+    RtcWakeupIRQ -> nvic@3
+    RtcAlarmIRQ -> nvic@41
+
+probe: Miscellaneous.Probe @ sysbus 0xF0000000
+    cpu: cpu

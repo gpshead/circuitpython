@@ -1,0 +1,31 @@
+flash: Memory.MappedMemory @ sysbus 0x00000000
+    size: 0x40000
+
+// Factory calibration and serial number rows, left erased.
+otp: Memory.MappedMemory @ sysbus 0x00800000
+    size: 0x10000
+
+sram: Memory.MappedMemory @ sysbus 0x20000000
+    size: 0x8000
+
+nvic: IRQControllers.NVIC @ sysbus 0xE000E000
+    -> cpu@0
+    systickFrequency: 48000000
+    priorityMask: 0xC0
+
+cpu: CPU.CortexM @ sysbus
+    cpuType: "cortex-m0+"
+    nvic: nvic
+    PerformanceInMips: 48
+
+soc: Miscellaneous.Samd21Soc @ {
+        sysbus 0x40000000;
+        sysbus 0x5EFFBC00
+    }
+    flash: flash
+    csPin: 13
+    RtcIRQ -> nvic@3
+    EvsysIRQ -> nvic@8
+
+probe: Miscellaneous.Probe @ sysbus 0xF0000000
+    cpu: cpu
