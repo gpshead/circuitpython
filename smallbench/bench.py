@@ -450,7 +450,7 @@ def measure(options):
     out = pathlib.Path(options.out)
     out.mkdir(parents=True, exist_ok=True)
     if not options.no_build:
-        run(["make", "-s", f"-j{os.cpu_count()}", "-C", tree.path / "mpy-cross"])
+        run(["make", "-s", f"-j{os.cpu_count()}", "-C", tree.path / "mpy-cross"], env=tree.env)
         for board in options.boards:
             print(f"building {board}", file=sys.stderr)
             tree.make(BOARDS[board]["port"], board, jobs=os.cpu_count())
