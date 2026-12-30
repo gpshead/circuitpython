@@ -117,3 +117,11 @@ mp_uint_t supervisor_flash_write_blocks(const uint8_t *src, uint32_t block_num, 
     }
     return 0; // success
 }
+
+#if CIRCUITPY_STORAGE_MAP
+// The internal CIRCUITPY drive is one contiguous, memory-mapped piece of flash.
+const uint8_t *port_internal_flash_xip_address(uint32_t block, uint32_t *contiguous) {
+    *contiguous = INTERNAL_FLASH_PART1_NUM_BLOCKS - block;
+    return (const uint8_t *)CIRCUITPY_INTERNAL_FLASH_FILESYSTEM_START_ADDR + block * FILESYSTEM_BLOCK_SIZE;
+}
+#endif
