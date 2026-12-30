@@ -168,19 +168,24 @@ void mp_native_relocate(void *ri_in, uint8_t *text, uintptr_t reloc_text) {
 #endif
 
 static int read_byte(mp_reader_t *reader) {
-    return reader->readbyte(reader->data);
+    // CIRCUITPY-CHANGE: a file that is cut short
+    mp_uint_t b = reader->readbyte(reader->data);
+    if (b == MP_READER_EOF) {
+        mp_raise_ValueError(MP_ERROR_TEXT("incompatible .mpy file"));
+    }
+    return b;
 }
 
 static void read_bytes(mp_reader_t *reader, byte *buf, size_t len) {
     while (len-- > 0) {
-        *buf++ = reader->readbyte(reader->data);
+        *buf++ = read_byte(reader);
     }
 }
 
 static size_t read_uint(mp_reader_t *reader) {
     size_t unum = 0;
     for (;;) {
-        byte b = reader->readbyte(reader->data);
+        byte b = read_byte(reader);
         unum = (unum << 7) | (b & 0x7f);
         if ((b & 0x80) == 0) {
             break;

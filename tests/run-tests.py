@@ -291,6 +291,7 @@ tests_requiring_slice = (
     "basics/object1.py",
     "basics/python34.py",
     "basics/struct_endian.py",
+    "circuitpython/import_mpy_cut_short.py",
     "extmod/btree1.py",
     "extmod/deflate_decompress.py",
     "extmod/framebuf16.py",
@@ -949,6 +950,8 @@ def run_tests(pyb, tests, args, result_dir, num_threads=1):
         skip_tests.add("unicode/file1.py")  # requires local file access
         skip_tests.add("unicode/file2.py")  # requires local file access
         skip_tests.add("unicode/file_invalid.py")  # requires local file access
+        # CIRCUITPY-CHANGE
+        skip_tests.add("circuitpython/import_mpy_cut_short.py")  # requires local file access
 
     # Skip certain tests when going via a .mpy file.
     skip_tests.update(via_mpy_tests_to_skip.get(args.via_mpy, ()))
