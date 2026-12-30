@@ -219,6 +219,14 @@ static void release_msc_locks(void) {
 }
 
 #if CIRCUITPY_STORAGE_MAP_IMPORT
+// Restart the program soon after the last data of the write that stops it. The restart must be
+// pending already when the program ends, or a character that waits would open the REPL. Don't
+// suspend it until the write is complete: a host that has gone never completes it.
+static void restart_after_write(void) {
+    autoreload_resume(AUTORELOAD_SUSPEND_USB);
+    autoreload_trigger();
+}
+
 // A write held back until the VM stops; TinyUSB keeps buffer untouched until it completes.
 static struct {
     uint8_t *buffer;
@@ -404,6 +412,10 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
     autoreload_suspend(AUTORELOAD_SUSPEND_USB);
 
     #if CIRCUITPY_STORAGE_MAP_IMPORT
+    if (autoreload_pending()) {
+        restart_after_write();
+    }
+
     // An imported .mpy runs from these blocks, so stop the VM before they change. On ports with
     // a USB task the VM may be clearing the import list, so check and hold in one step.
     common_hal_mcu_disable_interrupts();
@@ -415,7 +427,8 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
     }
     common_hal_mcu_enable_interrupts();
     if (hold) {
-        reload_initiate(RUN_REASON_AUTO_RELOAD);
+        restart_after_write();
+        reload_initiate(RUN_REASON_AUTO_RELOAD);    // stop the program even if auto-reload is off
         return TUD_MSC_RET_ASYNC;
     }
     #endif
