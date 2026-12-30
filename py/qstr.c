@@ -132,20 +132,32 @@ const qstr_offset_t mp_qstr_const_offsets_static[] = {
     sizeof(mp_qstr_const_blob_static) - 1,
 };
 
-const qstr_pool_t mp_qstr_const_pool_static = {
-    NULL,               // no previous pool
-    0,                  // no previous pool
-    false,              // is_sorted
-    MICROPY_ALLOC_QSTR_ENTRIES_INIT,
-    MP_QSTRnumber_of_static,   // corresponds to number of strings in the blob
-    #if MICROPY_QSTR_BYTES_IN_HASH
-    (qstr_hash_t *)mp_qstr_const_hashes_static,
-    #endif
-    // CIRCUITPY-CHANGE: strings live in the blob; no lengths array or qstrs[]
-    NULL,               // lengths
-    mp_qstr_const_blob_static,
-    mp_qstr_const_offsets_static,
-};
+// CIRCUITPY-CHANGE: The static qstrs aren't sorted as a whole, but after "" and "__dir__" they
+// are three runs that are: up to "__str__", up to "zip", and the additional qstrs.
+// (makeqstrdata.py checks the first two and sorts the third.) Each run is a pool of its own, so
+// that qstr_find_strn() can use a binary search in every ROM pool. They share the arrays above.
+#if MICROPY_QSTR_BYTES_IN_HASH
+#define STATIC_POOL_HASHES(first) (qstr_hash_t *)mp_qstr_const_hashes_static + (first),
+#else
+#define STATIC_POOL_HASHES(first)
+#endif
+#define STATIC_POOL(name, prev, first, end) \
+    static const qstr_pool_t name = { \
+        prev, \
+        first,              /* total_prev_len */ \
+        true,               /* is_sorted */ \
+        MICROPY_ALLOC_QSTR_ENTRIES_INIT, \
+        (end) - (first),    /* len */ \
+        STATIC_POOL_HASHES(first) \
+        NULL,               /* lengths */ \
+        mp_qstr_const_blob_static, \
+        mp_qstr_const_offsets_static + (first), \
+    }
+
+STATIC_POOL(static_pool_start, NULL, MP_QSTRnull, MP_QSTR___dir__ + 1);
+STATIC_POOL(static_pool_to_str, &static_pool_start, MP_QSTR___dir__ + 1, MP_QSTR_ArithmeticError);
+STATIC_POOL(static_pool_to_zip, &static_pool_to_str, MP_QSTR_ArithmeticError, MP_QSTR_zip + 1);
+STATIC_POOL(static_pool_additional, &static_pool_to_zip, MP_QSTR_zip + 1, MP_QSTRnumber_of_static);
 
 // The next pool is the remainder of the qstrs defined in the firmware. This
 // is sorted.
@@ -195,7 +207,7 @@ const qstr_offset_t mp_qstr_const_offsets[] = {
 };
 
 const qstr_pool_t mp_qstr_const_pool = {
-    &mp_qstr_const_pool_static,
+    &static_pool_additional,
     MP_QSTRnumber_of_static,
     true,               // is_sorted
     MICROPY_ALLOC_QSTR_ENTRIES_INIT,
@@ -303,6 +315,7 @@ static qstr qstr_add(mp_uint_t len, const char *q_ptr) {
         pool->blob = NULL;
         pool->offsets = NULL;
         pool->prev = MP_STATE_VM(last_pool);
+        pool->is_sorted = false;
         pool->total_prev_len = MP_STATE_VM(last_pool)->total_prev_len + MP_STATE_VM(last_pool)->len;
         pool->alloc = new_alloc;
         pool->len = 0;
@@ -336,32 +349,46 @@ qstr qstr_find_strn(const char *str, size_t str_len) {
 
     // search pools for the data
     for (const qstr_pool_t *pool = MP_STATE_VM(last_pool); pool != NULL; pool = pool->prev) {
-        size_t low = 0;
-        size_t high = pool->len - 1;
-
-        // binary search inside the pool
+        // CIRCUITPY-CHANGE: All ROM pools are sorted and have a blob. No runtime pool is or has.
         if (pool->is_sorted) {
-            while (high - low > 1) {
+            // binary search inside the pool
+            size_t low = 0;
+            size_t high = pool->len;
+            while (low < high) {
                 size_t mid = (low + high) / 2;
-                // CIRCUITPY-CHANGE: pool accessor
-                int cmp = strncmp(str, pool_str(pool, mid), str_len);
-                if (cmp <= 0) {
+                const qstr_offset_t *offset = &pool->offsets[mid];
+                const char *mid_str = pool->blob + offset[0];
+                // The first character usually decides, and saves the call.
+                int cmp = (byte)str[0] - (byte)mid_str[0];
+                if (cmp == 0) {
+                    // Not strncmp(): a string can have a zero byte in it.
+                    size_t mid_len = offset[1] - offset[0] - 1;
+                    cmp = memcmp(str, mid_str, MIN(str_len, mid_len));
+                    if (cmp == 0) {
+                        if (str_len == mid_len) {
+                            return pool->total_prev_len + mid;
+                        }
+                        // The shorter string comes first.
+                        cmp = str_len < mid_len ? -1 : 1;
+                    }
+                }
+                if (cmp < 0) {
                     high = mid;
                 } else {
-                    low = mid;
+                    low = mid + 1;
                 }
             }
+            continue;
         }
 
-        // sequential search for the remaining strings
-        for (mp_uint_t at = low; at < high + 1; at++) {
+        // sequential search of a runtime pool
+        for (size_t at = 0; at < pool->len; at++) {
             if (
                 #if MICROPY_QSTR_BYTES_IN_HASH
                 pool->hashes[at] == str_hash &&
                 #endif
-                // CIRCUITPY-CHANGE: pool accessors
-                pool_len(pool, at) == str_len
-                && memcmp(pool_str(pool, at), str, str_len) == 0) {
+                pool->lengths[at] == str_len
+                && memcmp(pool->qstrs[at], str, str_len) == 0) {
                 return pool->total_prev_len + at;
             }
         }

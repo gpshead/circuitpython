@@ -251,6 +251,13 @@ static_qstr_list = [
     "zip",
 ]
 
+# CIRCUITPY-CHANGE: qstr_find_strn() does a binary search in these two parts of the list. The
+# pools in qstr.c begin and end at the names "__dir__", "ArithmeticError" and "zip".
+assert static_qstr_list[1] == "__dir__" and static_qstr_list[-1] == "zip", "update qstr.c too"
+_split = static_qstr_list.index("ArithmeticError")
+for _part in (static_qstr_list[2:_split], static_qstr_list[_split:]):
+    assert _part == sorted(_part), "static_qstr_list is out of order"
+
 # Additional QSTRs that must have index <255 because they are stored as `byte` values.
 # These are not part of the .mpy compatibility list, but we place them in the
 # fixed unsorted pool (i.e. QDEF0) to ensure their indices are small.
