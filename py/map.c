@@ -54,8 +54,6 @@
 #define MAP_CACHE_OFFSET(index) ((((uintptr_t)(index) >> 1) + ((uintptr_t)(index) >> 4)) % MICROPY_OPT_MAP_LOOKUP_CACHE_SIZE)
 // Gets the map cache entry for the corresponding index.
 #define MAP_CACHE_ENTRY(index) (MP_STATE_VM(map_lookup_cache)[MAP_CACHE_OFFSET(index)])
-// Retrieve the mp_obj_t at the location suggested by the cache.
-#define MAP_CACHE_GET(map, index) (&(map)->table[MAP_CACHE_ENTRY(index) % (map)->alloc])
 // Update the cache for this index.
 #define MAP_CACHE_SET(index, pos) MAP_CACHE_ENTRY(index) = (pos) & 0xff;
 #else
@@ -153,6 +151,10 @@ static void mp_map_rehash(mp_map_t *map) {
     m_del(mp_map_elem_t, old_table, old_alloc);
 }
 
+// CIRCUITPY-CHANGE: What the cache doesn't answer is in a function of its own. So a lookup that the
+// cache answers doesn't save and restore the registers that only the longer search needs.
+static MP_NOINLINE mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(map_lookup_uncached)(mp_map_t * map, mp_obj_t index, mp_map_lookup_kind_t lookup_kind);
+
 // MP_MAP_LOOKUP behaviour:
 //  - returns NULL if not found, else the slot it was found in with key,value non-null
 // MP_MAP_LOOKUP_ADD_IF_NOT_FOUND behaviour:
@@ -165,8 +167,10 @@ mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(mp_map_lookup)(mp_map_t * map, mp_obj_
 
     #if MICROPY_OPT_MAP_LOOKUP_CACHE
     // Try the cache for lookup or add-if-not-found.
-    if (lookup_kind != MP_MAP_LOOKUP_REMOVE_IF_FOUND && map->alloc) {
-        mp_map_elem_t *slot = MAP_CACHE_GET(map, index);
+    // CIRCUITPY-CHANGE: Skip a position outside this map, instead of dividing to bring it inside.
+    size_t cached_pos = MAP_CACHE_ENTRY(index);
+    if (lookup_kind != MP_MAP_LOOKUP_REMOVE_IF_FOUND && cached_pos < map->alloc) {
+        mp_map_elem_t *slot = &map->table[cached_pos];
         // Note: Just comparing key for value equality will have false negatives, but
         // these will be handled by the regular path below.
         if (slot->key == index) {
@@ -175,6 +179,10 @@ mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(mp_map_lookup)(mp_map_t * map, mp_obj_
     }
     #endif
 
+    return map_lookup_uncached(map, index, lookup_kind);
+}
+
+static MP_NOINLINE mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(map_lookup_uncached)(mp_map_t * map, mp_obj_t index, mp_map_lookup_kind_t lookup_kind) {
     // Work out if we can compare just pointers
     bool compare_only_ptrs = map->all_keys_are_qstrs;
     if (compare_only_ptrs) {
@@ -300,7 +308,11 @@ mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(mp_map_lookup)(mp_map_t * map, mp_obj_
         }
 
         // not yet found, keep searching in this table
-        pos = (pos + 1) % map->alloc;
+        // CIRCUITPY-CHANGE: Divide only at the end of the table, because Cortex-M0+ has no divide
+        // instruction.
+        if (++pos >= map->alloc) {
+            pos %= map->alloc;
+        }
 
         if (pos == start_pos) {
             // search got back to starting position, so index is not in table
@@ -404,7 +416,11 @@ mp_obj_t mp_set_lookup(mp_set_t *set, mp_obj_t index, mp_map_lookup_kind_t looku
         }
 
         // not yet found, keep searching in this table
-        pos = (pos + 1) % set->alloc;
+        // CIRCUITPY-CHANGE: Divide only at the end of the table, because Cortex-M0+ has no divide
+        // instruction.
+        if (++pos >= set->alloc) {
+            pos %= set->alloc;
+        }
 
         if (pos == start_pos) {
             // search got back to starting position, so index is not in table
