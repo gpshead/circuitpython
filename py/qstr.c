@@ -253,7 +253,7 @@ static inline const char *pool_str(const qstr_pool_t *pool, size_t at) {
     return pool->qstrs[at];
 }
 
-static inline size_t pool_len(const qstr_pool_t *pool, size_t at) {
+static inline MP_ALWAYSINLINE size_t pool_len(const qstr_pool_t *pool, size_t at) {
     if (pool->blob != NULL) {
         return pool->offsets[at + 1] - pool->offsets[at] - 1;
     }
@@ -271,7 +271,8 @@ static qstr qstr_add(mp_uint_t len, const char *q_ptr) {
 
     // make sure we have room in the pool for a new qstr
     if (MP_STATE_VM(last_pool)->len >= MP_STATE_VM(last_pool)->alloc) {
-        size_t new_alloc = MP_STATE_VM(last_pool)->alloc * 2;
+        // CIRCUITPY-CHANGE: limit the size of runtime pools
+        size_t new_alloc = MIN(MP_STATE_VM(last_pool)->alloc * 2, MICROPY_QSTR_POOL_MAX_ENTRIES);
         #ifdef MICROPY_QSTR_EXTRA_POOL
         // Put a lower bound on the allocation size in case the extra qstr pool has few entries
         new_alloc = MAX(MICROPY_ALLOC_QSTR_ENTRIES_INIT, new_alloc);

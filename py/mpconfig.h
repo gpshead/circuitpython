@@ -304,6 +304,18 @@ typedef uint64_t mp_uint_t;
 #define MICROPY_ALLOC_QSTR_CHUNK_INIT (128)
 #endif
 
+// CIRCUITPY-CHANGE: limit the size of runtime pools
+// Maximum number of entries in a pool of qstrs created at runtime. Each new pool is twice as
+// large as the previous one, up to this limit. A larger limit makes finding a qstr slightly
+// faster, but a pool that is only partly used wastes more memory.
+#ifndef MICROPY_QSTR_POOL_MAX_ENTRIES
+#if MICROPY_CONFIG_ROM_LEVEL_AT_LEAST_EXTRA_FEATURES
+#define MICROPY_QSTR_POOL_MAX_ENTRIES (256)
+#else
+#define MICROPY_QSTR_POOL_MAX_ENTRIES (64)
+#endif
+#endif
+
 // Initial amount for lexer indentation level
 #ifndef MICROPY_ALLOC_LEXER_INDENT_INIT
 #define MICROPY_ALLOC_LEXER_INDENT_INIT (10)
