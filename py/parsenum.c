@@ -264,9 +264,20 @@ mp_large_float_t mp_decimal_exp(mp_large_float_t num, int dec_exp) {
     // - we don't need to care about p.exp overflow, as (5.0 ** dec_exp) will anyway
     //   force the final result toward the proper edge if needed (0.0 or inf)
     res.p.exp += dec_exp;
-    // Use positive exponents when they are more precise then negative
-    if (dec_exp < 0 && dec_exp >= -MAX_EXACT_POWER_OF_5) {
-        res.f /= MICROPY_FLOAT_C_FUN(pow)(5, -dec_exp);
+    // Small powers of 5 are exact, and multiplying integers is much faster
+    // than pow(), above all without hardware floating point.
+    int abs_exp = dec_exp < 0 ? -dec_exp : dec_exp;
+    if (abs_exp <= MAX_EXACT_POWER_OF_5) {
+        mp_float_uint_t power_of_5 = 1;
+        while (abs_exp--) {
+            power_of_5 *= 5;
+        }
+        // Use positive exponents when they are more precise then negative
+        if (dec_exp < 0) {
+            res.f /= power_of_5;
+        } else {
+            res.f *= power_of_5;
+        }
     } else {
         res.f *= MICROPY_FLOAT_C_FUN(pow)(5, dec_exp);
     }
