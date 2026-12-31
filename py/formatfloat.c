@@ -272,10 +272,13 @@ static int mp_format_mantissa(mp_large_float_uint_t mantissa, mp_large_float_uin
 #if MICROPY_FLOAT_FORMAT_IMPL == MICROPY_FLOAT_FORMAT_IMPL_APPROX
 // CIRCUITPY-CHANGE: get the value of the printed digits without printing and parsing them.
 // Like mp_parse_float_internal(), leave out trailing zeros, so that the result is the same.
-static mp_float_t mp_mantissa_to_float(mp_large_float_uint_t mantissa, int dec_exp) {
-    while (mantissa && !(mantissa % 10)) {
+// Like mp_format_mantissa(), drop the last digit if there is one more than was asked for.
+static mp_float_t mp_mantissa_to_float(mp_large_float_uint_t mantissa, mp_large_float_uint_t mantissa_cap, int dec_exp, int fmt_flags) {
+    bool extra_digit = mantissa >= mantissa_cap && !(fmt_flags & FMT_MODE_F);
+    while (extra_digit || (mantissa && !(mantissa % 10))) {
         mantissa /= 10;
         dec_exp++;
+        extra_digit = false;
     }
     return (mp_float_t)mp_decimal_exp((mp_large_float_t)mantissa, dec_exp);
 }
@@ -503,7 +506,7 @@ try_again:
     // The initial decimal mantissa might not have been be completely accurate due
     // to the previous loating point operations. The best way to verify this is to
     // convert the resulting number back and compare against the original
-    mp_float_t check = mp_mantissa_to_float(mantissa, -decexp);
+    mp_float_t check = mp_mantissa_to_float(mantissa, mantissa_cap, -decexp, fmt_flags);
     mp_float_t diff = fp_diff(check, f);
     mp_float_t best_diff = diff;
     mp_large_float_uint_t best_mantissa = mantissa;
@@ -530,7 +533,7 @@ try_again:
                 mantissa -= err_range;
             }
             // retry conversion
-            check = mp_mantissa_to_float(mantissa, -decexp);
+            check = mp_mantissa_to_float(mantissa, mantissa_cap, -decexp, fmt_flags);
             DEBUG_PRINTF("check=%.19g num_digits=%d e=%d mantissa=" MP_FFUINT_FMT "\n", (double)check, num_digits, e, mantissa);
             diff = fp_diff(check, f);
             if (fp_iszero(diff)) {
