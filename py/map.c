@@ -233,6 +233,20 @@ mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(mp_map_lookup)(mp_map_t * map, mp_obj_
 
     // map is a hash table (not an ordered array), so do a hash lookup
 
+    #if MICROPY_OPT_MAP_LINEAR_SEARCH_MAX > 0
+    // If only pointers need comparing, search a small table without computing the hash.
+    // Not when storing: a new key needs its hash anyway, so this would make adding slower.
+    if (compare_only_ptrs && lookup_kind == MP_MAP_LOOKUP && map->alloc <= MICROPY_OPT_MAP_LINEAR_SEARCH_MAX) {
+        for (size_t i = 0; i < map->alloc; i++) {
+            if (map->table[i].key == index) {
+                MAP_CACHE_SET(index, i);
+                return &map->table[i];
+            }
+        }
+        return NULL;
+    }
+    #endif
+
     if (map->alloc == 0) {
         if (lookup_kind == MP_MAP_LOOKUP_ADD_IF_NOT_FOUND) {
             mp_map_rehash(map);

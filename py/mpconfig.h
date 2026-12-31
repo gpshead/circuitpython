@@ -708,6 +708,18 @@ typedef uint64_t mp_uint_t;
 #define MICROPY_OPT_MAP_LOOKUP_CACHE_SIZE (128)
 #endif
 
+// Look up a qstr in a hash table of up to this many slots by comparing it with every
+// slot, if all keys of the table are qstrs. 0 disables this.
+#ifndef MICROPY_OPT_MAP_LINEAR_SEARCH_MAX
+#if !MICROPY_CONFIG_ROM_LEVEL_AT_LEAST_CORE_FEATURES
+#define MICROPY_OPT_MAP_LINEAR_SEARCH_MAX (0)
+#elif MICROPY_QSTR_BYTES_IN_HASH == 0
+#define MICROPY_OPT_MAP_LINEAR_SEARCH_MAX (32)
+#else
+#define MICROPY_OPT_MAP_LINEAR_SEARCH_MAX (0)
+#endif
+#endif
+
 // Whether to use fast versions of bitwise operations (and, or, xor) when the
 // arguments are both positive.  Increases Thumb2 code size by about 250 bytes.
 #ifndef MICROPY_OPT_MPZ_BITWISE
