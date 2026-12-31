@@ -144,24 +144,19 @@ void usb_init(void) {
     #endif
 
     #if CIRCUITPY_USB_DEVICE
-    usb_identification_t defaults;
-    usb_identification_t *identification;
+    uint16_t vid = USB_VID;
+    uint16_t pid = USB_PID;
+    const char *manufacturer_name = USB_MANUFACTURER;
+    const char *product_name = USB_PRODUCT;
     #if CIRCUITPY_USB_IDENTIFICATION
     if (custom_usb_identification != NULL) {
-        identification = custom_usb_identification;
-    } else {
+        vid = custom_usb_identification->vid;
+        pid = custom_usb_identification->pid;
+        manufacturer_name = custom_usb_identification->manufacturer_name;
+        product_name = custom_usb_identification->product_name;
+    }
     #endif
-    // This compiles to less code than using a struct initializer.
-    defaults.vid = USB_VID;
-    defaults.pid = USB_PID;
-    strcpy(defaults.manufacturer_name, USB_MANUFACTURER);
-    strcpy(defaults.product_name, USB_PRODUCT);
-    identification = &defaults;
-    // This memory only needs to be live through the end of usb_build_descriptors.
-    #if CIRCUITPY_USB_IDENTIFICATION
-}
-    #endif
-    if (!usb_build_descriptors(identification)) {
+    if (!usb_build_descriptors(vid, pid, manufacturer_name, product_name)) {
         return;
     }
     init_usb_hardware();
