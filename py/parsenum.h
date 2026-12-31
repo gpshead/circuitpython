@@ -35,6 +35,13 @@
 mp_obj_t mp_parse_num_integer(const char *restrict str, size_t len, int base, mp_lexer_t *lex);
 
 #if MICROPY_PY_BUILTINS_FLOAT
+// MAX_EXACT_POWER_OF_5 is the largest value of x so that 5^x can be stored exactly in a float
+#if MICROPY_FLOAT_IMPL == MICROPY_FLOAT_IMPL_FLOAT
+#define MAX_EXACT_POWER_OF_5 (10)
+#elif MICROPY_FLOAT_IMPL == MICROPY_FLOAT_IMPL_DOUBLE
+#define MAX_EXACT_POWER_OF_5 (22)
+#endif
+
 mp_large_float_t mp_decimal_exp(mp_large_float_t num, int dec_exp);
 const char *mp_parse_float_internal(const char *str, size_t len, mp_float_t *res);
 #endif

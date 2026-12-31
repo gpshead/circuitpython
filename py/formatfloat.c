@@ -269,6 +269,28 @@ static int mp_format_mantissa(mp_large_float_uint_t mantissa, mp_large_float_uin
     return s - buf;
 }
 
+#if MICROPY_FLOAT_FORMAT_IMPL == MICROPY_FLOAT_FORMAT_IMPL_APPROX
+// Get the float that the printed digits stand for, without printing and parsing them.
+// The result is the same as that of mp_parse_float_internal() for the printed text.
+static mp_float_t mp_mantissa_to_float(mp_large_float_uint_t mantissa, mp_large_float_uint_t mantissa_cap, int dec_exp, int fmt_flags) {
+    if (mantissa >= mantissa_cap && !(fmt_flags & FMT_MODE_F)) {
+        // mp_format_mantissa() drops the extra digit, and any digits above num_digits
+        mantissa = mantissa / 10 % mantissa_cap;
+        dec_exp++;
+    }
+    // The parser leaves out trailing zeros. This makes no difference if the mantissa
+    // and the power of 10 are exact, because the result is then correctly rounded.
+    // One more bit is still exact, because a mantissa that ends in 0 is even.
+    if (mantissa >> (MP_FLOAT_FRAC_BITS + 2) || dec_exp > 0 || dec_exp < -MAX_EXACT_POWER_OF_5) {
+        while (mantissa && !(mantissa % 10)) {
+            mantissa /= 10;
+            dec_exp++;
+        }
+    }
+    return (mp_float_t)mp_decimal_exp((mp_large_float_t)mantissa, dec_exp);
+}
+#endif
+
 // minimal value expected for buf_size, to avoid checking everywhere for overflow
 #define MIN_BUF_SIZE (MAX_MANTISSA_DIGITS + 10)
 
@@ -450,26 +472,27 @@ try_again:
     }
 
     // Build the decimal mantissa into a large uint
+    int scale_exp = decexp;
     mp_large_float_uint_t mantissa = 1;
     if (sizeof(mp_large_float_t) == sizeof(mp_float_t) && num_digits > SAFE_MANTISSA_DIGITS && decexp > 1) {
         // if we don't have large floats, use integer multiply to produce the last digits
         if (num_digits > SAFE_MANTISSA_DIGITS + 1 && decexp > 2) {
             mantissa = 100;
-            decexp -= 2;
+            scale_exp -= 2;
         } else {
             mantissa = 10;
-            decexp -= 1;
+            scale_exp -= 1;
         }
     }
-    mp_large_float_t mantissa_f = mp_decimal_exp((mp_large_float_t)f, decexp);
+    mp_large_float_t mantissa_f = mp_decimal_exp((mp_large_float_t)f, scale_exp);
     mantissa *= (mp_large_float_uint_t)(mantissa_f + (mp_large_float_t)0.5);
     DEBUG_PRINTF("input=%.19g fmt=%c num_digits=%d dec=%d mantissa=" MP_FFUINT_FMT " r0=%d\n", (double)f, lofmt, num_digits, dec, mantissa, extra_zeros);
+
+    #if MICROPY_FLOAT_FORMAT_IMPL != MICROPY_FLOAT_FORMAT_IMPL_APPROX
 
     // Finally convert the decimal mantissa to a floating-point string, according to formatting rules
     int reprlen = mp_format_mantissa(mantissa, mantissa_cap, buf, s, num_digits, max_exp_zeros, extra_zeros, dec, e, fmt_flags);
     assert(reprlen + 1 <= (int)buf_size);
-
-    #if MICROPY_FLOAT_FORMAT_IMPL != MICROPY_FLOAT_FORMAT_IMPL_APPROX
 
     if (num_digits < max_digits) {
         // The initial precision might not be sufficient for an exact representation
@@ -489,10 +512,8 @@ try_again:
 
     // The initial decimal mantissa might not have been be completely accurate due
     // to the previous loating point operations. The best way to verify this is to
-    // parse the resulting number and compare against the original
-    mp_float_t check;
-    DEBUG_PRINTF("input=%.19g, compare to float('%s')\n", (double)f, buf);
-    mp_parse_float_internal(buf, reprlen, &check);
+    // convert the resulting number back and compare against the original
+    mp_float_t check = mp_mantissa_to_float(mantissa, mantissa_cap, -decexp, fmt_flags);
     mp_float_t diff = fp_diff(check, f);
     mp_float_t best_diff = diff;
     mp_large_float_uint_t best_mantissa = mantissa;
@@ -519,15 +540,13 @@ try_again:
                 mantissa -= err_range;
             }
             // retry conversion
-            reprlen = mp_format_mantissa(mantissa, mantissa_cap, buf, s, num_digits, max_exp_zeros, extra_zeros, dec, e, fmt_flags);
-            assert(reprlen + 1 <= (int)buf_size);
-            DEBUG_PRINTF("input=%.19g, compare to float('%s')\n", (double)f, buf);
-            mp_parse_float_internal(buf, reprlen, &check);
+            check = mp_mantissa_to_float(mantissa, mantissa_cap, -decexp, fmt_flags);
             DEBUG_PRINTF("check=%.19g num_digits=%d e=%d mantissa=" MP_FFUINT_FMT "\n", (double)check, num_digits, e, mantissa);
             diff = fp_diff(check, f);
             if (fp_iszero(diff)) {
                 // we have a perfect match
                 DEBUG_PRINTF(MP_FFUINT_FMT ": perfect match\n", mantissa);
+                best_mantissa = mantissa;
                 break;
             }
             // keep track of our best estimate
@@ -549,18 +568,14 @@ try_again:
                     goto try_again;
                 }
                 // Otherwise, keep the closest one, which is either the first one or the last one.
-                if (mantissa == best_mantissa) {
-                    // Last guess is the best one
-                    DEBUG_PRINTF(MP_FFUINT_FMT ": last guess was the best one\n", mantissa);
-                } else {
-                    // We had a better guess earlier
-                    DEBUG_PRINTF(MP_FFUINT_FMT ": use best guess\n", mantissa);
-                    reprlen = mp_format_mantissa(best_mantissa, mantissa_cap, buf, s, num_digits, max_exp_zeros, extra_zeros, dec, e, fmt_flags);
-                }
                 break;
             }
         }
     }
+
+    // Finally convert the decimal mantissa to a floating-point string, according to formatting rules
+    int reprlen = mp_format_mantissa(best_mantissa, mantissa_cap, buf, s, num_digits, max_exp_zeros, extra_zeros, dec, e, fmt_flags);
+    assert(reprlen + 1 <= (int)buf_size);
     #endif
 
     return buf + reprlen - buf_entry;

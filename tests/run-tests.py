@@ -122,6 +122,7 @@ emitter_tests_to_skip = {
 # These are tests that are difficult to detect that they should not be run on the given target.
 platform_tests_to_skip = {
     "esp8266": (
+        "float/float_format_readback.py",  # MICROPY_FLOAT_FORMAT_IMPL_BASIC is inexact
         "stress/list_sort.py",  # watchdog kicks in because it takes too long
     ),
     "minimal": (

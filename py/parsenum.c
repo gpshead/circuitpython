@@ -210,13 +210,6 @@ typedef enum {
 // MANTISSA_MAX is used to retain precision while not overflowing mantissa
 #define MANTISSA_MAX (sizeof(mp_large_float_uint_t) == 8 ? 0x1999999999999998ULL : 0x19999998U)
 
-// MAX_EXACT_POWER_OF_5 is the largest value of x so that 5^x can be stored exactly in a float
-#if MICROPY_FLOAT_IMPL == MICROPY_FLOAT_IMPL_FLOAT
-#define MAX_EXACT_POWER_OF_5 (10)
-#elif MICROPY_FLOAT_IMPL == MICROPY_FLOAT_IMPL_DOUBLE
-#define MAX_EXACT_POWER_OF_5 (22)
-#endif
-
 // Helper to compute `num * (10.0 ** dec_exp)`
 mp_large_float_t mp_decimal_exp(mp_large_float_t num, int dec_exp) {
     if (dec_exp == 0 || num == (mp_large_float_t)(0.0)) {
