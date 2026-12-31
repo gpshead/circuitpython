@@ -9,6 +9,5 @@ except ImportError:
 
 # about 1.00000053e-29 and 1.00000054e-28
 for bits in (0x0F4AD2FF, 0x10FD87BF):
-    for sign in (0, 0x80000000):
-        f = struct.unpack("<f", struct.pack("<I", bits | sign))[0]
-        print(hex(bits | sign), float(str(f)) == f)
+    f = struct.unpack("<f", struct.pack("<I", bits))[0]
+    print(hex(bits), float(str(f)) == f, float(str(-f)) == -f)
