@@ -60,6 +60,14 @@
 #define MAP_CACHE_SET(index, pos)
 #endif
 
+// CIRCUITPY-CHANGE: The size of the largest hash table where a qstr is found by comparing it with
+// every slot. If hashes aren't stored, that is faster than computing one from the qstr's characters.
+#if MICROPY_QSTR_BYTES_IN_HASH == 0
+#define MAP_LINEAR_SEARCH_MAX (32)
+#else
+#define MAP_LINEAR_SEARCH_MAX (0)
+#endif
+
 // This table of sizes is used to control the growth of hash tables.
 // The first set of sizes are chosen so the allocation fits exactly in a
 // 4-word GC block, and it's not so important for these small values to be
@@ -246,6 +254,20 @@ static MP_NOINLINE mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(map_lookup_uncached
     }
 
     // map is a hash table (not an ordered array), so do a hash lookup
+
+    #if MAP_LINEAR_SEARCH_MAX > 0
+    // CIRCUITPY-CHANGE: Look in a small table without computing the hash. Adding or removing a key
+    // is left to the code below. A new key needs its hash anyway, to choose its slot.
+    if (compare_only_ptrs && map->alloc <= MAP_LINEAR_SEARCH_MAX && lookup_kind == MP_MAP_LOOKUP) {
+        for (size_t i = 0; i < map->alloc; i++) {
+            if (map->table[i].key == index) {
+                MAP_CACHE_SET(index, i);
+                return &map->table[i];
+            }
+        }
+        return NULL;
+    }
+    #endif
 
     if (map->alloc == 0) {
         if (lookup_kind == MP_MAP_LOOKUP_ADD_IF_NOT_FOUND) {
