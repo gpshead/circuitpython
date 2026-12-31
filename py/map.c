@@ -61,6 +61,15 @@
 #define MAP_CACHE_SET(index, pos)
 #endif
 
+// Without stored qstr hashes, a qstr is looked up in a hash table of up to this many slots
+// by comparing it with every slot, if all keys of the table are qstrs. Builds at the
+// minimum feature level leave this out to stay small.
+#if MICROPY_QSTR_BYTES_IN_HASH == 0 && MICROPY_CONFIG_ROM_LEVEL_AT_LEAST_CORE_FEATURES
+#define MAP_LINEAR_SEARCH_MAX (32)
+#else
+#define MAP_LINEAR_SEARCH_MAX (0)
+#endif
+
 // This table of sizes is used to control the growth of hash tables.
 // The first set of sizes are chosen so the allocation fits exactly in a
 // 4-word GC block, and it's not so important for these small values to be
@@ -232,6 +241,20 @@ mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(mp_map_lookup)(mp_map_t * map, mp_obj_
     }
 
     // map is a hash table (not an ordered array), so do a hash lookup
+
+    #if MAP_LINEAR_SEARCH_MAX > 0
+    // If only pointers need comparing, search a small table without computing the hash.
+    // Not when storing: a new key needs its hash anyway, so this would make adding slower.
+    if (compare_only_ptrs && lookup_kind == MP_MAP_LOOKUP && map->alloc <= MAP_LINEAR_SEARCH_MAX) {
+        for (size_t i = 0; i < map->alloc; i++) {
+            if (map->table[i].key == index) {
+                MAP_CACHE_SET(index, i);
+                return &map->table[i];
+            }
+        }
+        return NULL;
+    }
+    #endif
 
     if (map->alloc == 0) {
         if (lookup_kind == MP_MAP_LOOKUP_ADD_IF_NOT_FOUND) {
