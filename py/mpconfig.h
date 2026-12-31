@@ -709,14 +709,15 @@ typedef uint64_t mp_uint_t;
 #endif
 
 // Look up a qstr in a hash table of up to this many slots by comparing it with every
-// slot, if all keys of the table are qstrs. 0 disables this.
+// slot, if all keys of the table are qstrs. 0 disables this. With stored hashes, it
+// takes fewer instructions only in smaller tables without the map lookup cache.
 #ifndef MICROPY_OPT_MAP_LINEAR_SEARCH_MAX
 #if !MICROPY_CONFIG_ROM_LEVEL_AT_LEAST_CORE_FEATURES
 #define MICROPY_OPT_MAP_LINEAR_SEARCH_MAX (0)
 #elif MICROPY_QSTR_BYTES_IN_HASH == 0
 #define MICROPY_OPT_MAP_LINEAR_SEARCH_MAX (32)
 #else
-#define MICROPY_OPT_MAP_LINEAR_SEARCH_MAX (0)
+#define MICROPY_OPT_MAP_LINEAR_SEARCH_MAX (MICROPY_OPT_MAP_LOOKUP_CACHE ? 0 : 12)
 #endif
 #endif
 
