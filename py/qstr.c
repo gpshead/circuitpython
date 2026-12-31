@@ -253,7 +253,7 @@ static inline const char *pool_str(const qstr_pool_t *pool, size_t at) {
     return pool->qstrs[at];
 }
 
-static inline size_t pool_len(const qstr_pool_t *pool, size_t at) {
+static inline MP_ALWAYSINLINE size_t pool_len(const qstr_pool_t *pool, size_t at) {
     if (pool->blob != NULL) {
         return pool->offsets[at + 1] - pool->offsets[at] - 1;
     }
