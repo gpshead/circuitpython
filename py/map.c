@@ -159,6 +159,10 @@ static void mp_map_rehash(mp_map_t *map) {
     m_del(mp_map_elem_t, old_table, old_alloc);
 }
 
+// CIRCUITPY-CHANGE: What the cache doesn't answer is in a function of its own. So a lookup that the
+// cache answers doesn't save and restore the registers that only the longer search needs.
+static MP_NOINLINE mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(map_lookup_uncached)(mp_map_t * map, mp_obj_t index, mp_map_lookup_kind_t lookup_kind);
+
 // MP_MAP_LOOKUP behaviour:
 //  - returns NULL if not found, else the slot it was found in with key,value non-null
 // MP_MAP_LOOKUP_ADD_IF_NOT_FOUND behaviour:
@@ -183,6 +187,10 @@ mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(mp_map_lookup)(mp_map_t * map, mp_obj_
     }
     #endif
 
+    return map_lookup_uncached(map, index, lookup_kind);
+}
+
+static MP_NOINLINE mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(map_lookup_uncached)(mp_map_t * map, mp_obj_t index, mp_map_lookup_kind_t lookup_kind) {
     // Work out if we can compare just pointers
     bool compare_only_ptrs = map->all_keys_are_qstrs;
     if (compare_only_ptrs) {
