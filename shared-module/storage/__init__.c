@@ -313,8 +313,8 @@ MP_REGISTER_ROOT_POINTER(mp_obj_t storage_mapped_files);
 #endif
 
 #if CIRCUITPY_STORAGE_MAP_IMPORT
-// Readers of the .mpy files imported in place, linked through next_reader. They stay
-// until reload: their runs are in use, so a write to one of the files is refused.
+// The drive blocks of the .mpy files imported in place: import_blocks_t, up to one with count 0.
+// They are in use until reload, so a write to one of them is refused.
 MP_REGISTER_ROOT_POINTER(void *storage_mapped_imports);
 static bool imports_use_blocks(uint32_t lba, uint32_t end);
 #endif
@@ -498,8 +498,7 @@ typedef struct {
     uint32_t block;             // first drive block, for the USB write guard
 } map_run_t;
 
-typedef struct _map_reader_t {
-    struct _map_reader_t *next_reader;  // the import before this one
+typedef struct {
     const uint8_t *cur;
     const uint8_t *end;         // end of the current run
     size_t next_run;            // index of the run after the current one
@@ -551,17 +550,46 @@ const uint8_t *storage_map_reader_try_read_rom(void *data, size_t len) {
     return addr;
 }
 
+// What is kept of a run once its file has been loaded.
+typedef struct {
+    uint16_t first;
+    uint16_t count;
+} import_blocks_t;
+
 // True if an imported .mpy uses any of the drive blocks from lba up to end.
 static bool imports_use_blocks(uint32_t lba, uint32_t end) {
-    for (map_reader_t *r = MP_STATE_VM(storage_mapped_imports); r != NULL; r = r->next_reader) {
-        for (size_t j = 0; j < r->run_count; j++) {
-            const map_run_t *run = &r->runs[j];
-            if (run->block < end && lba < run->block + (run->len + FF_MIN_SS - 1) / FF_MIN_SS) {
-                return true;
-            }
+    const import_blocks_t *b = MP_STATE_VM(storage_mapped_imports);
+    for (; b != NULL && b->count != 0; b++) {
+        if (b->first < end && lba < (uint32_t)b->first + b->count) {
+            return true;
         }
     }
     return false;
+}
+
+// Adds the runs of a file to storage_mapped_imports. False if a block number doesn't fit.
+static bool keep_import_blocks(const map_reader_t *r) {
+    import_blocks_t *old = MP_STATE_VM(storage_mapped_imports);
+    size_t n = 0;
+    while (old != NULL && old[n].count != 0) {
+        n++;
+    }
+    import_blocks_t *all = m_new0(import_blocks_t, n + r->run_count + 1);
+    if (n > 0) {
+        memcpy(all, old, n * sizeof(*all));
+    }
+    for (size_t i = 0; i < r->run_count; i++) {
+        uint32_t count = (r->runs[i].len + FF_MIN_SS - 1) / FF_MIN_SS;
+        if (r->runs[i].block + count > UINT16_MAX) {
+            return false;
+        }
+        all[n + i] = (import_blocks_t) {r->runs[i].block, count};
+    }
+    common_hal_mcu_disable_interrupts();        // the USB task may be checking the old ones
+    MP_STATE_VM(storage_mapped_imports) = all;
+    common_hal_mcu_enable_interrupts();
+    m_del(import_blocks_t, old, n + 1);
+    return true;
 }
 
 bool storage_map_import_uses_blocks(uint32_t lba, uint32_t count) {
@@ -581,7 +609,8 @@ bool storage_map_import_in_use(fs_user_mount_t *vfs, uint32_t sector, uint32_t c
 }
 
 static void map_reader_close(void *data) {
-    // Kept in storage_mapped_imports until reload.
+    map_reader_t *r = data;
+    m_del_var(map_reader_t, runs, map_run_t, r->run_count, r);
 }
 
 bool storage_map_file_reader(mp_reader_t *reader, qstr filename) {
@@ -598,11 +627,9 @@ bool storage_map_file_reader(mp_reader_t *reader, qstr filename) {
     map_reader_t *r = m_malloc0(sizeof(map_reader_t));
     bool mapped = storage_map_runs(file, add_run, &r) == 0 && r->run_count > 0;
     mp_stream_close(file);
-    if (!mapped) {
+    if (!mapped || !keep_import_blocks(r)) {
         return false;
     }
-    r->next_reader = MP_STATE_VM(storage_mapped_imports);
-    MP_STATE_VM(storage_mapped_imports) = r;
     reader->data = r;
     reader->readbyte = storage_map_reader_readbyte;
     reader->close = map_reader_close;
