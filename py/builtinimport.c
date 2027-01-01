@@ -31,6 +31,8 @@
 #include <assert.h>
 
 #include "py/compile.h"
+// CIRCUITPY-CHANGE: for mp_cstack_check()
+#include "py/cstack.h"
 // CIRCUITPY-CHANGE: for gc_collect() after each import
 #include "py/gc.h"
 #include "py/objmodule.h"
@@ -236,25 +238,109 @@ static void do_execute_proto_fun(const mp_module_context_t *context, mp_proto_fu
 }
 #endif
 
-static void do_load(mp_module_context_t *module_obj, vstr_t *file) {
-    #if MICROPY_MODULE_FROZEN || MICROPY_ENABLE_COMPILER || (MICROPY_PERSISTENT_CODE_LOAD && MICROPY_HAS_FILE_READER)
-    const char *file_str = vstr_null_terminated_str(file);
+// CIRCUITPY-CHANGE: what find_module() found, and do_load() needs to load it.
+typedef struct _module_source_t {
+    mp_obj_t package_path; // The value for __path__, or MP_OBJ_NULL if this isn't a package.
+    bool has_file; // False for a package without __init__.
+    // The rest is only set if has_file is true.
+    qstr file; // Path without MP_FROZEN_PATH_PREFIX, or MP_QSTRnull if it isn't needed.
+    #if MICROPY_MODULE_FROZEN
+    int frozen_type;
+    void *frozen; // NULL if the file isn't frozen.
     #endif
+} module_source_t;
+
+// CIRCUITPY-CHANGE: this is a function of its own, and must not be inlined, so that the
+// path buffer isn't on the C stack while the module compiles and runs. The module may
+// import others, and each of those nested imports would keep a buffer too.
+//
+// Find a module by name in sys.path if package_path is MP_OBJ_NULL, and otherwise in the
+// package that has this __path__. Returns false if there is no such module.
+static MP_NOINLINE bool find_module(qstr mod_name, mp_obj_t package_path, module_source_t *source) {
+    // The search needs a path buffer deeper in the C stack than before, so check the stack first.
+    mp_cstack_check();
+
+    VSTR_FIXED(path, MICROPY_ALLOC_PATH_MAX);
+    mp_import_stat_t stat;
+    if (package_path == MP_OBJ_NULL) {
+        stat = stat_top_level(mod_name, &path);
+    } else {
+        // e.g. __path__ will be "<matched search path>/foo/bar"
+        vstr_add_str(&path, mp_obj_str_get_str(package_path));
+
+        // Add the module name to the path to get "<matched search path>/foo/bar/baz".
+        vstr_add_char(&path, PATH_SEP_CHAR[0]);
+        vstr_add_str(&path, qstr_str(mod_name));
+
+        stat = stat_module(&path);
+    }
+
+    if (stat == MP_IMPORT_STAT_NO_EXIST) {
+        return false;
+    }
+
+    DEBUG_printf("Found path to load: %.*s\n", (int)vstr_len(&path), vstr_str(&path));
+
+    source->package_path = MP_OBJ_NULL;
+    source->has_file = true;
+    if (stat == MP_IMPORT_STAT_DIR) {
+        // Directory (i.e. a package). Load "path/__init__.py" (if available).
+        DEBUG_printf("%.*s is dir\n", (int)vstr_len(&path), vstr_str(&path));
+        source->package_path = mp_obj_new_str(vstr_str(&path), vstr_len(&path));
+        vstr_add_str(&path, PATH_SEP_CHAR "__init__.py");
+        if (stat_file_py_or_mpy(&path) != MP_IMPORT_STAT_FILE) {
+            // Nothing to load, this is imported as a namespace package.
+            source->has_file = false;
+            return true;
+        }
+    }
+
+    const char *file_str = vstr_null_terminated_str(&path);
 
     // If we support frozen modules (either as str or mpy) then try to find the
     // requested filename in the list of frozen module filenames.
     #if MICROPY_MODULE_FROZEN
-    void *modref;
-    int frozen_type;
+    source->frozen = NULL;
     const int frozen_path_prefix_len = strlen(MP_FROZEN_PATH_PREFIX);
     if (strncmp(file_str, MP_FROZEN_PATH_PREFIX, frozen_path_prefix_len) == 0) {
-        mp_find_frozen_module(file_str + frozen_path_prefix_len, &frozen_type, &modref);
+        file_str += frozen_path_prefix_len;
+        mp_find_frozen_module(file_str, &source->frozen_type, &source->frozen);
+        #if !MICROPY_MODULE___FILE__
+        // The name isn't needed, so don't make a qstr of it.
+        source->file = MP_QSTRnull;
+        return true;
+        #endif
+    }
+    #endif
 
+    source->file = qstr_from_str(file_str);
+    return true;
+}
+
+#if MICROPY_HAS_FILE_READER && MICROPY_PERSISTENT_CODE_LOAD
+// CIRCUITPY-CHANGE: this is a function of its own, and must not be inlined, so that what is
+// only needed to read the file isn't on the C stack while the module runs.
+static MP_NOINLINE mp_proto_fun_t load_mpy_file(mp_module_context_t *context, qstr file) {
+    mp_compiled_module_t cm;
+    cm.context = context;
+    mp_raw_code_load_file(file, &cm);
+    return cm.rc;
+}
+#endif
+
+// CIRCUITPY-CHANGE: takes what find_module() found instead of a path.
+//
+// This must not be inlined. Otherwise a pointer to the module's code can still be on the C
+// stack during the gc_collect() after the import. That would keep the code although it has
+// run, and the next import could leave the free memory in more pieces.
+static MP_NOINLINE void do_load(mp_module_context_t *module_obj, const module_source_t *source) {
+    #if MICROPY_MODULE_FROZEN
+    if (source->frozen != NULL) {
         // If we support frozen str modules and the compiler is enabled, and we
         // found the filename in the list of frozen files, then load and execute it.
         #if MICROPY_MODULE_FROZEN_STR
-        if (frozen_type == MP_FROZEN_STR) {
-            do_load_from_lexer(module_obj, modref);
+        if (source->frozen_type == MP_FROZEN_STR) {
+            do_load_from_lexer(module_obj, source->frozen);
             return;
         }
         #endif
@@ -262,34 +348,23 @@ static void do_load(mp_module_context_t *module_obj, vstr_t *file) {
         // If we support frozen mpy modules and we found a corresponding file (and
         // its data) in the list of frozen files, execute it.
         #if MICROPY_MODULE_FROZEN_MPY
-        if (frozen_type == MP_FROZEN_MPY) {
-            const mp_frozen_module_t *frozen = modref;
+        if (source->frozen_type == MP_FROZEN_MPY) {
+            const mp_frozen_module_t *frozen = source->frozen;
             module_obj->constants = frozen->constants;
-            #if MICROPY_MODULE___FILE__
-            qstr frozen_file_qstr = qstr_from_str(file_str + frozen_path_prefix_len);
-            #else
-            qstr frozen_file_qstr = MP_QSTRnull;
-            #endif
-            do_execute_proto_fun(module_obj, frozen->proto_fun, frozen_file_qstr);
+            do_execute_proto_fun(module_obj, frozen->proto_fun, source->file);
             return;
         }
         #endif
     }
-
     #endif // MICROPY_MODULE_FROZEN
-
-    #if MICROPY_ENABLE_COMPILER || (MICROPY_PERSISTENT_CODE_LOAD && MICROPY_HAS_FILE_READER)
-    qstr file_qstr = qstr_from_str(file_str);
-    #endif
 
     // If we support loading .mpy files then check if the file extension is of
     // the correct format and, if so, load and execute the file.
     #if MICROPY_HAS_FILE_READER && MICROPY_PERSISTENT_CODE_LOAD
-    if (file_str[file->len - 3] == 'm') {
-        mp_compiled_module_t cm;
-        cm.context = module_obj;
-        mp_raw_code_load_file(file_qstr, &cm);
-        do_execute_proto_fun(cm.context, cm.rc, file_qstr);
+    size_t file_len;
+    const char *file_str = (const char *)qstr_data(source->file, &file_len);
+    if (file_str[file_len - 3] == 'm') {
+        do_execute_proto_fun(module_obj, load_mpy_file(module_obj, source->file), source->file);
         return;
     }
     #endif
@@ -297,7 +372,7 @@ static void do_load(mp_module_context_t *module_obj, vstr_t *file) {
     // If we can compile scripts then load the file and compile and execute it.
     #if MICROPY_ENABLE_COMPILER
     {
-        mp_lexer_t *lex = mp_lexer_new_from_file(file_qstr);
+        mp_lexer_t *lex = mp_lexer_new_from_file(source->file);
         do_load_from_lexer(module_obj, lex);
         return;
     }
@@ -426,8 +501,9 @@ static mp_obj_t process_import_at_level(qstr full_mod_name, qstr level_mod_name,
         }
     }
 
-    VSTR_FIXED(path, MICROPY_ALLOC_PATH_MAX);
-    mp_import_stat_t stat = MP_IMPORT_STAT_NO_EXIST;
+    // CIRCUITPY-CHANGE: find_module() has the path buffer.
+    module_source_t source;
+    bool found = false;
     mp_obj_t module_obj;
 
     if (outer_module_obj == MP_OBJ_NULL) {
@@ -444,12 +520,12 @@ static mp_obj_t process_import_at_level(qstr full_mod_name, qstr level_mod_name,
 
         // Next try the filesystem. Search for a directory or file relative to
         // all the locations in sys.path.
-        stat = stat_top_level(level_mod_name, &path);
+        found = find_module(level_mod_name, MP_OBJ_NULL, &source);
 
         #if MICROPY_HAVE_REGISTERED_EXTENSIBLE_MODULES
         // If filesystem failed, now try and see if it matches an extensible
         // built-in module.
-        if (stat == MP_IMPORT_STAT_NO_EXIST) {
+        if (!found) {
             module_obj = mp_module_get_builtin(level_mod_name, true);
             if (module_obj != MP_OBJ_NULL) {
                 return module_obj;
@@ -478,20 +554,13 @@ static mp_obj_t process_import_at_level(qstr full_mod_name, qstr level_mod_name,
         mp_obj_t dest[2];
         mp_load_method_maybe(outer_module_obj, MP_QSTR___path__, dest);
         if (dest[0] != MP_OBJ_NULL) {
-            // e.g. __path__ will be "<matched search path>/foo/bar"
-            vstr_add_str(&path, mp_obj_str_get_str(dest[0]));
-
-            // Add the level module name to the path to get "<matched search path>/foo/bar/baz".
-            vstr_add_char(&path, PATH_SEP_CHAR[0]);
-            vstr_add_str(&path, qstr_str(level_mod_name));
-
-            stat = stat_module(&path);
+            found = find_module(level_mod_name, dest[0], &source);
         }
     }
 
-    // Not already loaded, and not a built-in, so look at the stat result from the filesystem/frozen.
+    // Not already loaded, and not a built-in, so look at the result from the filesystem/frozen.
 
-    if (stat == MP_IMPORT_STAT_NO_EXIST) {
+    if (!found) {
         // Not found -- fail.
         // CIRCUITPY-CHANGE: always the use more verbose error message that names missing module.
         // Otherwise `import a` where `a` imports `b`, but `b` is missing will give a confusing error.
@@ -503,8 +572,6 @@ static mp_obj_t process_import_at_level(qstr full_mod_name, qstr level_mod_name,
     }
 
     // Module was found on the filesystem/frozen, try and load it.
-    DEBUG_printf("Found path to load: %.*s\n", (int)vstr_len(&path), vstr_str(&path));
-
     // Prepare for loading from the filesystem. Create a new shell module
     // and register it in sys.modules.  Also make sure we remove it if
     // there is any problem below.
@@ -520,7 +587,7 @@ static mp_obj_t process_import_at_level(qstr full_mod_name, qstr level_mod_name,
     // they're -m'ed using a special __main__ submodule in them. (This all
     // apparently is done to not touch the package name itself, which is
     // important for future imports).
-    if (override_main && stat != MP_IMPORT_STAT_DIR) {
+    if (override_main && source.package_path == MP_OBJ_NULL) {
         mp_obj_module_t *o = MP_OBJ_TO_PTR(module_obj);
         mp_obj_dict_store(MP_OBJ_FROM_PTR(o->globals), MP_OBJ_NEW_QSTR(MP_QSTR___name__), MP_OBJ_NEW_QSTR(MP_QSTR___main__));
         #if MICROPY_CPYTHON_COMPAT
@@ -534,33 +601,20 @@ static mp_obj_t process_import_at_level(qstr full_mod_name, qstr level_mod_name,
     }
     #endif // MICROPY_MODULE_OVERRIDE_MAIN_IMPORT
 
-    if (stat == MP_IMPORT_STAT_DIR) {
-        // Directory (i.e. a package).
-        DEBUG_printf("%.*s is dir\n", (int)vstr_len(&path), vstr_str(&path));
-
+    if (source.package_path != MP_OBJ_NULL) {
         // Store the __path__ attribute onto this module.
         // https://docs.python.org/3/reference/import.html
         // "Specifically, any module that contains a __path__ attribute is considered a package."
         // This gets used later to locate any subpackages of this module.
-        mp_store_attr(module_obj, MP_QSTR___path__, mp_obj_new_str(vstr_str(&path), vstr_len(&path)));
-        size_t orig_path_len = path.len;
-        vstr_add_str(&path, PATH_SEP_CHAR "__init__.py");
+        mp_store_attr(module_obj, MP_QSTR___path__, source.package_path);
+    }
 
-        // execute "path/__init__.py" (if available).
-        if (stat_file_py_or_mpy(&path) == MP_IMPORT_STAT_FILE) {
-            do_load(MP_OBJ_TO_PTR(module_obj), &path);
-        } else {
-            // No-op. Nothing to load.
-            // mp_warning("%s is imported as namespace package", vstr_str(&path));
-        }
-        // Remove /__init__.py suffix from path.
-        path.len = orig_path_len;
-    } else { // MP_IMPORT_STAT_FILE
-        // File -- execute "path.(m)py".
-        do_load(MP_OBJ_TO_PTR(module_obj), &path);
-        // Note: This should be the last component in the import path. If
-        // there are remaining components then in the next call to
-        // process_import_at_level will detect that it doesn't have
+    if (source.has_file) {
+        // Execute "path.(m)py" or "path/__init__.(m)py".
+        do_load(MP_OBJ_TO_PTR(module_obj), &source);
+        // Note: If this isn't a package, it should be the last component in
+        // the import path. If there are remaining components then in the next
+        // call to process_import_at_level will detect that it doesn't have
         // a __path__ attribute, and not attempt to stat it.
     }
 
