@@ -71,6 +71,9 @@ ifeq ($(INTERNAL_FLASH_FILESYSTEM),1)
 CIRCUITPY_ONEWIREIO ?= 0
 CIRCUITPY_SAFEMODE_PY ?= 0
 CIRCUITPY_USB_IDENTIFICATION ?= 0
+else
+# The drive is on a separate flash chip. Libraries take less RAM if their functions stay there until they are called.
+CIRCUITPY_BYTECODE_ON_CALL ?= 1
 endif
 
 MICROPY_PY_ASYNC_AWAIT ?= 0
