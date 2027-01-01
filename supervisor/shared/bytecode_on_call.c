@@ -12,6 +12,8 @@
 #include "py/runtime.h"
 #include "supervisor/filesystem.h"
 
+#if CIRCUITPY_BYTECODE_ON_CALL
+
 // The functions that are running are found on the pystack, and only calls and __name__ read bytecode.
 #if !MICROPY_ENABLE_PYSTACK || MICROPY_PY_THREAD || MICROPY_STACKLESS || MICROPY_PY_FUNCTION_ATTRS_CODE || MICROPY_PY_SYS_SETTRACE
 #error "CIRCUITPY_BYTECODE_ON_CALL can't be used with these settings"
@@ -170,3 +172,5 @@ bool bytecode_on_call_drop(void) {
     }
     return dropped;
 }
+
+#endif // CIRCUITPY_BYTECODE_ON_CALL
