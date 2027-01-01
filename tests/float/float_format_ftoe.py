@@ -12,3 +12,15 @@ for i in range(25, 36):
         s = fmt % v
         if abs(float(s) / v - 1) > 1e-5:
             print("FAIL:", fmt, i, s)
+
+# check that "f" is not promoted to "e" below 1e32, or below 1e31 with a sign.
+for fmt, v in (
+    ("%.0f", 9.9e31),
+    ("%.1f", 9.9e31),
+    ("%.2f", 9.9e31),
+    ("%+.0f", 9.9e30),
+    ("%.0f", -9.9e30),
+):
+    s = fmt % v
+    if "e" in s or abs(float(s) / v - 1) > 1e-5:
+        print("FAIL:", fmt, v, s)
