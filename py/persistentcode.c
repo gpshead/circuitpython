@@ -43,6 +43,9 @@
 #if CIRCUITPY_STORAGE_MAP_IMPORT
 #include "shared-bindings/storage/__init__.h"
 #endif
+#if CIRCUITPY_BYTECODE_ON_CALL
+#include "supervisor/shared/bytecode_on_call.h"
+#endif
 
 // makeqstrdata.py has a fixed list of qstrs at the start that we can assume
 // are available with know indices on all MicroPython implementations, and
@@ -299,7 +302,14 @@ static mp_obj_t load_obj(mp_reader_t *reader) {
     }
 }
 
-static mp_raw_code_t *load_raw_code(mp_reader_t *reader, mp_module_context_t *context) {
+// CIRCUITPY-CHANGE: is_child
+static mp_raw_code_t *load_raw_code(mp_reader_t *reader, mp_module_context_t *context, bool is_child) {
+    #if CIRCUITPY_BYTECODE_ON_CALL
+    uint32_t place = is_child ? bytecode_on_call_place(reader) : 0;
+    #else
+    (void)is_child;
+    #endif
+
     // Load function kind and data length
     size_t kind_len = read_uint(reader);
     int kind = (kind_len & 3) + MP_CODE_BYTECODE;
@@ -397,7 +407,7 @@ static mp_raw_code_t *load_raw_code(mp_reader_t *reader, mp_module_context_t *co
         n_children = read_uint(reader);
         children = m_new(mp_raw_code_t *, n_children + (kind == MP_CODE_NATIVE_PY));
         for (size_t i = 0; i < n_children; ++i) {
-            children[i] = load_raw_code(reader, context);
+            children[i] = load_raw_code(reader, context, true);
         }
     }
 
@@ -414,6 +424,10 @@ static mp_raw_code_t *load_raw_code(mp_reader_t *reader, mp_module_context_t *co
             n_children,
             #endif
             scope_flags);
+        // CIRCUITPY-CHANGE
+        #if CIRCUITPY_BYTECODE_ON_CALL
+        bytecode_on_call_leave(rc, place, fun_data_len);
+        #endif
 
     #if MICROPY_EMIT_INLINE_ASM || MICROPY_ENABLE_NATIVE_CODE
     } else {
@@ -534,7 +548,7 @@ void mp_raw_code_load(mp_reader_t *reader, mp_compiled_module_t *cm) {
     }
 
     // Load top-level module.
-    cm->rc = load_raw_code(reader, cm->context);
+    cm->rc = load_raw_code(reader, cm->context, false);
 
     #if MICROPY_PERSISTENT_CODE_SAVE
     cm->has_native = MPY_FEATURE_DECODE_ARCH(header[2]) != MP_NATIVE_ARCH_NONE;

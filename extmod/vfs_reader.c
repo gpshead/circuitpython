@@ -122,4 +122,16 @@ void mp_reader_new_file(mp_reader_t *reader, qstr filename) {
     reader->close = mp_reader_vfs_close;
 }
 
+// CIRCUITPY-CHANGE
+#if CIRCUITPY_BYTECODE_ON_CALL
+mp_obj_t mp_reader_vfs_file(mp_reader_t *reader, size_t *unread) {
+    if (reader->readbyte != mp_reader_vfs_readbyte) {
+        return MP_OBJ_NULL;
+    }
+    mp_reader_vfs_t *rf = reader->data;
+    *unread = rf->buflen - rf->bufpos;
+    return rf->file;
+}
+#endif
+
 #endif // MICROPY_READER_VFS

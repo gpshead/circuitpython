@@ -37,6 +37,10 @@
 #include "py/bc.h"
 #include "py/objfun.h"
 #include "py/profile.h"
+// CIRCUITPY-CHANGE
+#if CIRCUITPY_BYTECODE_ON_CALL
+#include "supervisor/shared/bytecode_on_call.h"
+#endif
 
 #if MICROPY_DEBUG_VERBOSE // print debugging info
 #define DEBUG_PRINT (1)
@@ -243,7 +247,12 @@ mp_obj_t mp_make_function_from_proto_fun(mp_proto_fun_t proto_fun, const mp_modu
         default:
             // rc->kind should always be set and BYTECODE is the only remaining case
             assert(rc->kind == MP_CODE_BYTECODE);
+            // CIRCUITPY-CHANGE
+            #if CIRCUITPY_BYTECODE_ON_CALL
+            fun = mp_obj_new_fun_bc(def_args, bytecode_on_call_make((mp_raw_code_t *)rc), context, rc->children);
+            #else
             fun = mp_obj_new_fun_bc(def_args, rc->fun_data, context, rc->children);
+            #endif
             // check for generator functions and if so change the type of the object
             // CIRCUITPY-CHANGE: distinguish generators and async
             // For async, BOTH is_async and is_generator will be set,
