@@ -29,6 +29,10 @@ SRC_SUPERVISOR += lib/tlsf/tlsf.c
 $(BUILD)/lib/tlsf/tlsf.o: CFLAGS += -Dalways_inline=unused
 endif
 
+ifeq ($(CIRCUITPY_BYTECODE_ON_CALL),1)
+SRC_SUPERVISOR += supervisor/shared/bytecode_on_call.c
+endif
+
 # Awaitable C functions, for the async_* modules.
 ifeq ($(CIRCUITPY_ASYNC_SPI),1)
 SRC_SUPERVISOR += supervisor/shared/awaitable.c

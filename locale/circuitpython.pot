@@ -4968,6 +4968,10 @@ msgstr ""
 msgid "Off"
 msgstr ""
 
+#: supervisor/shared/bytecode_on_call.c
+msgid "Imported file changed"
+msgstr ""
+
 #: supervisor/shared/micropython.c
 msgid "[truncated due to length]"
 msgstr ""

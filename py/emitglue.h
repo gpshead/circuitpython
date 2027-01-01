@@ -99,6 +99,10 @@ typedef struct _mp_raw_code_t {
     uint32_t asm_n_pos_args : 8;
     uint32_t asm_type_sig : 24; // compressed as 2-bit types; ret is MSB, then arg0, arg1, etc
     #endif
+    // CIRCUITPY-CHANGE
+    #if CIRCUITPY_BYTECODE_ON_CALL
+    uint32_t parent_hash; // Used in the first of a function's children.
+    #endif
 } mp_raw_code_t;
 
 // Version of mp_raw_code_t but without the asm_n_pos_args/asm_type_sig entries, which are

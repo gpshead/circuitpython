@@ -52,4 +52,11 @@ void mp_reader_new_file_from_fd(mp_reader_t *reader, int fd, bool close_fd);
 // Returns NULL if the reader does not point to ROM.
 const uint8_t *mp_reader_try_read_rom(mp_reader_t *reader, size_t len);
 
+// CIRCUITPY-CHANGE
+#if CIRCUITPY_BYTECODE_ON_CALL
+// Returns the file of a reader made by mp_reader_new_file(), and how many of the bytes read from
+// it haven't been returned yet. MP_OBJ_NULL for other readers.
+mp_obj_t mp_reader_vfs_file(mp_reader_t *reader, size_t *unread);
+#endif
+
 #endif // MICROPY_INCLUDED_PY_READER_H

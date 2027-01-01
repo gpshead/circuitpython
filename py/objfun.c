@@ -35,6 +35,10 @@
 #include "py/runtime.h"
 #include "py/bc.h"
 #include "py/cstack.h"
+// CIRCUITPY-CHANGE
+#if CIRCUITPY_BYTECODE_ON_CALL
+#include "supervisor/shared/bytecode_on_call.h"
+#endif
 
 #if MICROPY_DEBUG_VERBOSE // print debugging info
 #define DEBUG_PRINT (1)
@@ -136,6 +140,12 @@ MP_DEFINE_CONST_OBJ_TYPE(
 /* byte code functions                                                        */
 
 qstr mp_obj_fun_bc_get_name(const mp_obj_fun_bc_t *fun) {
+    // CIRCUITPY-CHANGE
+    #if CIRCUITPY_BYTECODE_ON_CALL
+    if (bytecode_is_on_drive(fun->bytecode)) {
+        bytecode_on_call_read((mp_obj_fun_bc_t *)fun);
+    }
+    #endif
     const byte *bc = fun->bytecode;
 
     #if MICROPY_ENABLE_NATIVE_CODE
@@ -266,6 +276,13 @@ static mp_obj_t PLACE_IN_ITCM(fun_bc_call)(mp_obj_t self_in, size_t n_args, size
     dump_args(args + n_args, n_kw * 2);
 
     mp_obj_fun_bc_t *self = MP_OBJ_TO_PTR(self_in);
+
+    // CIRCUITPY-CHANGE
+    #if CIRCUITPY_BYTECODE_ON_CALL
+    if (bytecode_is_on_drive(self->bytecode)) {
+        bytecode_on_call_read(self);
+    }
+    #endif
 
     size_t n_state, state_size;
     DECODE_CODESTATE_SIZE(self->bytecode, n_state, state_size);

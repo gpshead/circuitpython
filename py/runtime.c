@@ -143,6 +143,11 @@ void mp_init(void) {
     MP_STATE_VM(persistent_code_root_pointers) = MP_OBJ_NULL;
     #endif
 
+    // CIRCUITPY-CHANGE
+    #if CIRCUITPY_BYTECODE_ON_CALL
+    MP_STATE_VM(loaded_bytecode) = NULL;
+    #endif
+
     #if MICROPY_PY_OS_DUPTERM
     for (size_t i = 0; i < MICROPY_PY_OS_DUPTERM; ++i) {
         MP_STATE_VM(dupterm_objs[i]) = MP_OBJ_NULL;
