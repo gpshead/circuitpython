@@ -349,7 +349,7 @@ typedef uint64_t mp_uint_t;
 #endif
 
 // Maximum length of a path in the filesystem
-// So we can allocate a buffer on the stack for path manipulation in import
+// So we can allocate a buffer on the stack for path manipulation in the VFS
 #ifndef MICROPY_ALLOC_PATH_MAX
 #define MICROPY_ALLOC_PATH_MAX (512)
 #endif

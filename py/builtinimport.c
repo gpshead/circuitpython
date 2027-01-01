@@ -385,7 +385,11 @@ static mp_obj_t process_import_at_level(qstr full_mod_name, qstr level_mod_name,
         }
     }
 
-    VSTR_FIXED(path, MICROPY_ALLOC_PATH_MAX);
+    mp_cstack_check();
+
+    // The path is on the heap and not on the C stack, because it is kept while the
+    // module runs, and the module may import others.
+    vstr_t path;
     mp_import_stat_t stat = MP_IMPORT_STAT_NO_EXIST;
     mp_obj_t module_obj;
 
@@ -403,6 +407,7 @@ static mp_obj_t process_import_at_level(qstr full_mod_name, qstr level_mod_name,
 
         // Next try the filesystem. Search for a directory or file relative to
         // all the locations in sys.path.
+        vstr_init(&path, 64);
         stat = stat_top_level(level_mod_name, &path);
 
         #if MICROPY_HAVE_REGISTERED_EXTENSIBLE_MODULES
@@ -411,6 +416,7 @@ static mp_obj_t process_import_at_level(qstr full_mod_name, qstr level_mod_name,
         if (stat == MP_IMPORT_STAT_NO_EXIST) {
             module_obj = mp_module_get_builtin(level_mod_name, true);
             if (module_obj != MP_OBJ_NULL) {
+                vstr_clear(&path);
                 return module_obj;
             }
         }
@@ -438,6 +444,7 @@ static mp_obj_t process_import_at_level(qstr full_mod_name, qstr level_mod_name,
         mp_load_method_maybe(outer_module_obj, MP_QSTR___path__, dest);
         if (dest[0] != MP_OBJ_NULL) {
             // e.g. __path__ will be "<matched search path>/foo/bar"
+            vstr_init(&path, 64);
             vstr_add_str(&path, mp_obj_str_get_str(dest[0]));
 
             // Add the level module name to the path to get "<matched search path>/foo/bar/baz".
@@ -500,7 +507,6 @@ static mp_obj_t process_import_at_level(qstr full_mod_name, qstr level_mod_name,
         // "Specifically, any module that contains a __path__ attribute is considered a package."
         // This gets used later to locate any subpackages of this module.
         mp_store_attr(module_obj, MP_QSTR___path__, mp_obj_new_str(vstr_str(&path), vstr_len(&path)));
-        size_t orig_path_len = path.len;
         vstr_add_str(&path, PATH_SEP_CHAR "__init__.py");
 
         // execute "path/__init__.py" (if available).
@@ -510,8 +516,6 @@ static mp_obj_t process_import_at_level(qstr full_mod_name, qstr level_mod_name,
             // No-op. Nothing to load.
             // mp_warning("%s is imported as namespace package", vstr_str(&path));
         }
-        // Remove /__init__.py suffix from path.
-        path.len = orig_path_len;
     } else { // MP_IMPORT_STAT_FILE
         // File -- execute "path.(m)py".
         do_load(MP_OBJ_TO_PTR(module_obj), &path);
@@ -520,6 +524,7 @@ static mp_obj_t process_import_at_level(qstr full_mod_name, qstr level_mod_name,
         // process_import_at_level will detect that it doesn't have
         // a __path__ attribute, and not attempt to stat it.
     }
+    vstr_clear(&path);
 
     if (outer_module_obj != MP_OBJ_NULL) {
         // If it's a sub-module then make it available on the parent module.
