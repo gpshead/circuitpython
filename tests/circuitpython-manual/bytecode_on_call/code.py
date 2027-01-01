@@ -29,4 +29,12 @@ for turn in range(3):
             changed += 1
             print(error)
     print("right", right, "changed", changed)
+
+    # Fill the heap, so that the bytecode is dropped.
+    blocks = []
+    try:
+        while True:
+            blocks.append(bytearray(64))
+    except MemoryError:
+        blocks = None
 print("done")

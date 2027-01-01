@@ -426,7 +426,7 @@ static mp_raw_code_t *load_raw_code(mp_reader_t *reader, mp_module_context_t *co
             scope_flags);
         // CIRCUITPY-CHANGE
         #if CIRCUITPY_BYTECODE_ON_CALL
-        bytecode_on_call_leave(rc, place, fun_data_len);
+        bytecode_on_call_leave(rc, place, fun_data_len, ip);
         #endif
 
     #if MICROPY_EMIT_INLINE_ASM || MICROPY_ENABLE_NATIVE_CODE

@@ -11,7 +11,8 @@ mpy-cross version2.py -o checked-2.mpy
 ```
 
 Copy `checked-1.mpy` to CIRCUITPY as `checked.mpy`, and copy `code.py`. The program imports the
-module, waits 20 seconds for a change to the file, and then calls every function three times.
+module, waits 20 seconds for a change to the file, and then calls every function three times. In
+between it fills the heap, so that the functions are dropped and read again.
 
 Do one of these while it waits, eject the drive or run `sync`, and copy `checked-1.mpy` back before
 the next one:

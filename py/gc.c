@@ -47,6 +47,10 @@
 
 #include "supervisor/shared/serial.h"
 
+#if CIRCUITPY_BYTECODE_ON_CALL
+#include "supervisor/shared/bytecode_on_call.h"
+#endif
+
 #if CIRCUITPY_MEMORYMONITOR
 #include "shared-module/memorymonitor/__init__.h"
 #endif
@@ -1287,6 +1291,16 @@ void *gc_alloc(size_t n_bytes, unsigned int alloc_flags) {
             if (!added && gc_try_add_heap(n_bytes)) {
                 #endif
                 added = true;
+                continue;
+            }
+            #endif
+
+            // CIRCUITPY-CHANGE
+            #if CIRCUITPY_BYTECODE_ON_CALL
+            if (bytecode_on_call_drop()) {
+                // Dropping also lets go of the functions, so collect once more if it isn't enough.
+                collected = !MP_STATE_MEM(gc_auto_collect_enabled);
+                GC_ENTER();
                 continue;
             }
             #endif
