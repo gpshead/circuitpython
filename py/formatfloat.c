@@ -351,7 +351,9 @@ int mp_format_float(mp_float_t f_entry, char *buf_entry, size_t buf_size, char f
     // For 'f' format, zeros must be expanded instead of using an exponent.
     // Make sure there is enough room in the buffer for them, or switch to format 'g'.
     if ((fmt_flags & FMT_MODE_F) && e > 0) {
-        int req_size = e + prec + 2;
+        // The e + 1 digits of the integer part must always fit next to the 3 characters
+        // that are reserved below (see overhead), even with less than 2 decimals.
+        int req_size = e + MAX(prec, 2) + 2;
         if (req_size > (int)buf_size) {
             fmt_flags ^= FMT_MODE_F;
             fmt_flags |= FMT_MODE_G;
