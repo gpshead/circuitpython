@@ -1,0 +1,2 @@
+from 0 bytes: ValueError('incompatible .mpy file',)
+from 138 bytes: (('two words', b'bytes!', 12, 1.5), 7)

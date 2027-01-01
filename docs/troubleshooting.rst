@@ -82,6 +82,9 @@ then ``foo.<arch>.mpy``, then ``foo.mpy``, where ``<arch>`` is
 ``foo.<arch>.mpy`` built for another architecture or CircuitPython version raises this
 error instead of falling back to ``foo.mpy``.
 
+A ``.mpy`` file that is cut short raises this error too. That can happen when the board is unplugged or
+reset while the file is being copied. Copy the file again.
+
 SyntaxError: invalid micropython decorator
 ------------------------------------------
 
