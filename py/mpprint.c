@@ -367,7 +367,11 @@ int mp_print_mp_int(const mp_print_t *print, mp_obj_t x, unsigned int base, int 
 
 #if MICROPY_PY_BUILTINS_FLOAT
 int mp_print_float(const mp_print_t *print, mp_float_t f, char fmt, unsigned int flags, char fill, int width, int prec) {
-    char buf[36];
+    // This buffer is large enough for most numbers. If the "f" format needs more
+    // room to print all digits, a dynamic one will be allocated.
+    char stack_buf[36];
+    char *buf = stack_buf;
+    size_t buf_size = sizeof(stack_buf);
     char sign = '\0';
     int chrs = 0;
 
@@ -378,7 +382,14 @@ int mp_print_float(const mp_print_t *print, mp_float_t f, char fmt, unsigned int
         sign = ' ';
     }
 
-    int len = mp_format_float(f, buf, sizeof(buf) - 3, fmt, prec, sign);
+    // Keep 3 characters for ".0" and "%", which may be added below.
+    int len = mp_try_format_float(f, buf, buf_size - 3, fmt, prec, sign);
+    if ((size_t)len >= buf_size - 3) {
+        // The text doesn't fit, and len is the size that it needs.
+        buf_size = (size_t)len + 3;
+        buf = m_new(char, buf_size);
+        len = mp_try_format_float(f, buf, buf_size - 3, fmt, prec, sign);
+    }
 
     char *s = buf;
 
@@ -404,6 +415,9 @@ int mp_print_float(const mp_print_t *print, mp_float_t f, char fmt, unsigned int
 
     chrs += mp_print_strn(print, s, len, flags, fill, width);
 
+    if (buf != stack_buf) {
+        m_del(char, buf, buf_size);
+    }
     return chrs;
 }
 #endif

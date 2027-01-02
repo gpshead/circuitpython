@@ -36,7 +36,7 @@ print("%f" % 1e-50)
 print("%f" % 1e-100)
 print("%f" % 1e-300)
 
-# large decimal precision should be truncated and not overflow buffer
+# large decimal precision should not overflow buffer
 # the output depends on the FP calculation so only first 2 digits are printed
 # (the 'g' with small e are printed using 'f' style, so need to be checked)
 print(("%.40f" % 1e-300)[:2])

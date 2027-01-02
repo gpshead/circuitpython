@@ -1,14 +1,23 @@
-# check a case where rounding was suppressed inappropriately when "f" was
-# promoted to "e" for large numbers.
+# check that "f" always prints all digits, and is never promoted to "e".
 # requires: float
 
-v = 8.888e32
-print("%.2f" % v)  # '%.2f' format with e32 becomes '%.2e', expect 8.89e+32.
+# check sign, width, alignment and fill
+print("%.2f" % 1.5e35)
+print("{:*^+45.1f}".format(1.5e35))
+print("{:050.1f}".format(-1.5e35))
+print("{:50.40%}".format(0.5))
 
-# check that no zeros are missing next to the numbers where "f" is promoted to "e".
-for i in range(25, 36):
+# check large numbers, with and without decimals
+for i in range(25, 39):
     v = float("1e" + str(i))
-    for fmt in ("%.0f", "%.1f", "%.2f", "%+.0f"):
+    for fmt in ("%.0f", "%.1f", "%.2f", "%+.0f", "%F"):
         s = fmt % v
-        if abs(float(s) / v - 1) > 1e-5:
+        if "e" in s.lower() or abs(float(s) / v - 1) > 1e-5:
             print("FAIL:", fmt, i, s)
+
+# check many decimals
+for v in (0.0, 1.5, 1234.5, 1.5e-10, 1.5e-30, 1.5e30):
+    for prec in range(19, 100, 16):
+        s = "%.*f" % (prec, v)
+        if len(s) - s.find(".") - 1 != prec or abs(float(s) - v) > max(v * 1e-5, 10**-prec):
+            print("FAIL:", prec, v, s)

@@ -30,6 +30,14 @@
 
 #if MICROPY_PY_BUILTINS_FLOAT
 #define MP_FLOAT_REPR_PREC (99) // magic `prec` value for optimal `repr` behaviour
+
+// Write f to buf as text with a final null, and return the length of the text.
+// Format 'f' always prints all digits. If this needs more than bufSize bytes, there
+// is no text in buf, and the number of bytes that it needs is returned instead.
+int mp_try_format_float(mp_float_t f, char *buf, size_t bufSize, char fmt, int prec, char sign);
+
+// The same for a caller whose buffer can't grow: there is always a text in buf. If format
+// 'f' doesn't fit, decimals are left out, or format 'g' is used instead.
 int mp_format_float(mp_float_t f, char *buf, size_t bufSize, char fmt, int prec, char sign);
 #endif
 
