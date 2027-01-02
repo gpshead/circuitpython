@@ -17,6 +17,11 @@ extern uint8_t _ld_default_stack_size;
 
 #include "py/circuitpy_mpconfig.h"
 
+// Without SDRAM there is less than 1 MB of RAM, so 16 bits are enough to count 16-byte blocks.
+#ifndef CIRCUITPY_HW_SDRAM_SIZE
+#define MICROPY_GC_STACK_ENTRY_TYPE uint16_t
+#endif
+
 // Board flags:
 #ifndef BOARD_OVERWRITE_SWD
 #define BOARD_OVERWRITE_SWD (0)

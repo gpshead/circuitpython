@@ -98,7 +98,8 @@ Smaller values will likely grow sooner than large start sizes.
 
 CIRCUITPY_PYSTACK_SIZE (integer)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Sets the size of the python stack. Must be a multiple of 4. The default value is currently 1536.
+Sets the size of the python stack. Must be a multiple of 4. The default value is currently 2048.
+SAMD21 boards use 1536, and can't change it.
 Increasing the stack reduces the size of the heap available to python code.
 Used to avoid "Pystack exhausted" errors when the code can't be reworked to avoid it.
 
