@@ -45,6 +45,9 @@
 
 // CIRCUITPY-CHANGE
 #include "supervisor/filesystem.h"
+#if CIRCUITPY_STORAGE_MAP_IMPORT
+#include "shared-bindings/storage/__init__.h"
+#endif
 
 typedef void *bdev_t;
 static fs_user_mount_t *disk_get_device(void *bdev) {
@@ -85,6 +88,20 @@ DRESULT disk_write(
     if (vfs == NULL) {
         return RES_PARERR;
     }
+
+    // CIRCUITPY-CHANGE: The program may run an imported .mpy from these sectors. It can't open that
+    // file for writing, but it may have opened it before the import, or the host may have deleted
+    // it, so that its sectors are free.
+    #if CIRCUITPY_STORAGE_MAP_IMPORT
+    if (storage_map_import_in_use(vfs, sector, count)) {
+        if (buff == vfs->fatfs.win) {
+            // Drop the refused data. FatFs would write it again before every other access.
+            vfs->fatfs.wflag = 0;
+            vfs->fatfs.winsect = 0xFFFFFFFF;
+        }
+        return RES_WRPRT;
+    }
+    #endif
 
     int ret = mp_vfs_blockdev_write(&vfs->blockdev, sector, count, buff);
 

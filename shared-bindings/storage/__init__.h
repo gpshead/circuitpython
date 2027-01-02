@@ -49,6 +49,8 @@ bool storage_map_file_reader(mp_reader_t *reader, qstr filename);
 mp_uint_t storage_map_reader_readbyte(void *data);
 // Data in flash for the next len bytes if they lie in one run, else NULL and nothing is consumed.
 const uint8_t *storage_map_reader_try_read_rom(void *data, size_t len);
+// True if an imported .mpy that may still run lies in any of these sectors of vfs.
+bool storage_map_import_in_use(struct _fs_user_mount_t *vfs, uint32_t sector, uint32_t count);
 // True if writing CIRCUITPY blocks [lba, lba + count) would change an imported .mpy that may
 // still run. Call with interrupts disabled: the USB task may run beside the VM.
 bool storage_map_import_uses_blocks(uint32_t lba, uint32_t count);
