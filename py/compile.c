@@ -33,6 +33,8 @@
 #include "py/scope.h"
 #include "py/emit.h"
 #include "py/compile.h"
+// CIRCUITPY-CHANGE
+#include "py/cstack.h"
 #include "py/runtime.h"
 #include "py/asmbase.h"
 #include "py/nativeglue.h"
@@ -2864,6 +2866,9 @@ static const compile_function_t compile_function[] = {
 };
 
 static void compile_node(compiler_t *comp, mp_parse_node_t pn) {
+    // CIRCUITPY-CHANGE: nested source recurses through here
+    mp_cstack_check();
+
     if (MP_PARSE_NODE_IS_NULL(pn)) {
         // pass
     } else if (MP_PARSE_NODE_IS_SMALL_INT(pn)) {
