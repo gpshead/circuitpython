@@ -686,6 +686,29 @@ static mp_obj_t extra_coverage(void) {
         mp_printf(&mp_plat_print, "%x%08x\n", (uint32_t)(value_ll >> 32), (uint32_t)value_ll);
     }
 
+    // formatfloat
+    {
+        mp_printf(&mp_plat_print, "# formatfloat\n");
+
+        // text that needs more than the size of the buffer
+        char buf[40] = "";
+        mp_printf(&mp_plat_print, "%d\n", mp_try_format_float(1.5e35, buf, sizeof(buf), 'f', 2, '+'));
+
+        // the same for a caller that can't use a larger buffer
+        static const struct {
+            mp_float_t f;
+            char fmt;
+            int prec;
+        } tests[] = {
+            {1.5e35, 'f', -1}, {1.5e35, 'F', 2}, {1.2e34, 'f', 2}, {0.5, 'f', 60},
+            {1.5e35, 'f', MP_FLOAT_REPR_PREC}, {0.5, 'f', MP_FLOAT_REPR_PREC}, {1.5e35, 'f', 20},
+        };
+        for (size_t i = 0; i < MP_ARRAY_SIZE(tests); ++i) {
+            int len = mp_format_float(tests[i].f, buf, sizeof(buf), tests[i].fmt, tests[i].prec, '+');
+            mp_printf(&mp_plat_print, "%d %s\n", len, buf);
+        }
+    }
+
     // list argument helpers
     {
         mp_printf(&mp_plat_print, "# list argument helpers\n");
