@@ -29,6 +29,7 @@
 #if MICROPY_FLOAT_IMPL != MICROPY_FLOAT_IMPL_NONE
 
 #include <assert.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <math.h>
@@ -168,11 +169,11 @@ static int mp_format_mantissa(mp_large_float_uint_t mantissa, mp_large_float_uin
     if (mantissa) {
         // If rounding/searching created an extra digit or removed too many, fix mantissa first
         if (mantissa >= mantissa_cap) {
-            if (fmt_flags & FMT_MODE_F) {
-                assert(e >= 0);
+            if ((fmt_flags & FMT_MODE_F) && e >= 0) {
                 num_digits++;
                 dec++;
             } else {
+                // "e" or "g" format, or a subnormal number that wasn't scaled exactly
                 mantissa /= 10;
                 e++;
             }
@@ -272,7 +273,7 @@ static int mp_format_mantissa(mp_large_float_uint_t mantissa, mp_large_float_uin
 // minimal value expected for buf_size, to avoid checking everywhere for overflow
 #define MIN_BUF_SIZE (MAX_MANTISSA_DIGITS + 10)
 
-int mp_format_float(mp_float_t f_entry, char *buf_entry, size_t buf_size, char fmt, int prec, char sign) {
+int mp_try_format_float(mp_float_t f_entry, char *buf_entry, size_t buf_size, char fmt, int prec, char sign) {
     assert(buf_size >= MIN_BUF_SIZE);
 
     // Handle sign
@@ -324,7 +325,7 @@ int mp_format_float(mp_float_t f_entry, char *buf_entry, size_t buf_size, char f
     // Use high precision for `repr`, but switch to exponent mode
     // after 16 digits in any case to match CPython behaviour
     int max_exp_zeros = (prec < (int)buf_size - 3 ? prec : (int)buf_size - 3);
-    if (prec == MP_FLOAT_REPR_PREC) {
+    if (prec == MP_FLOAT_REPR_PREC && !(fmt_flags & FMT_MODE_F)) {
         prec = MAX_MANTISSA_DIGITS;
         max_exp_zeros = 16;
     }
@@ -349,15 +350,13 @@ int mp_format_float(mp_float_t f_entry, char *buf_entry, size_t buf_size, char f
     //
     // For 'e' & 'g' format, there will be a single digit before the decimal
     // For 'f' format, zeros must be expanded instead of using an exponent.
-    // Make sure there is enough room in the buffer for them, or switch to format 'g'.
-    if ((fmt_flags & FMT_MODE_F) && e > 0) {
-        // The e + 1 digits of the integer part must always fit next to the 3 characters
-        // that are reserved below (see overhead), even with less than 2 decimals.
-        int req_size = e + MAX(prec, 2) + 2;
-        if (req_size > (int)buf_size) {
-            fmt_flags ^= FMT_MODE_F;
-            fmt_flags |= FMT_MODE_G;
-            prec++;
+    // If there isn't enough room in the buffer for them, return the size that is needed:
+    // all digits, and 4 characters for a leading zero or a digit added by rounding,
+    // the decimal point, and the final null. Numbers below 0.01 need no room for rounding.
+    if (fmt_flags & FMT_MODE_F) {
+        size_t req_size = (size_t)prec + MAX(e, 0) + 4 - (e < -2);
+        if (req_size > buf_size) {
+            return buf - buf_entry + req_size;
         }
     }
 
@@ -369,10 +368,6 @@ int mp_format_float(mp_float_t f_entry, char *buf_entry, size_t buf_size, char f
     int lead_zeros = 0;
     int trail_zeros = 0;
     if (fmt_flags & FMT_MODE_F) {
-        if (max_digits > (int)buf_size - 3) {
-            // cannot satisfy requested number of decimals given buf_size, sorry
-            max_digits = (int)buf_size - 3;
-        }
         if (e < 0) {
             if (max_digits > 2 && e < -2) {
                 // Insert explicit leading zeros
@@ -424,7 +419,7 @@ try_again:
                 // We are using leading zeros
                 s = mp_prepend_zeros(s, lead_zeros);
                 decexp += lead_zeros + 1;
-                dec = 255; // no decimal dot
+                dec = INT_MAX / 2; // no decimal dot
             } else {
                 // Small negative exponent, work directly on the mantissa
                 dec = 0;
@@ -566,6 +561,35 @@ try_again:
     #endif
 
     return buf + reprlen - buf_entry;
+}
+
+int mp_format_float(mp_float_t f, char *buf, size_t buf_size, char fmt, int prec, char sign) {
+    int try_prec = prec;
+    if ((fmt | 0x20) == 'f') {
+        if (prec < 0) {
+            try_prec = 6;
+        } else if (prec == MP_FLOAT_REPR_PREC) {
+            try_prec = MAX_MANTISSA_DIGITS;
+        }
+    }
+    int len = mp_try_format_float(f, buf, buf_size, fmt, try_prec, sign);
+    if ((size_t)len >= buf_size) {
+        // Only format 'f' gets here. Leave out 1 or 2 decimals, or as many as needed if
+        // there is a single digit before the decimal point. Otherwise, switch to format 'g'.
+        size_t excess = (size_t)len - buf_size;
+        if (excess <= (size_t)MIN(try_prec, 2) || MICROPY_FLOAT_C_FUN(fabs)(f) < MICROPY_FLOAT_CONST(10.0)) {
+            try_prec -= excess;
+        } else {
+            fmt ^= 'f' ^ 'g';
+            if (prec == MP_FLOAT_REPR_PREC) {
+                try_prec = prec;
+            } else if (try_prec < MAX_MANTISSA_DIGITS) {
+                try_prec++;
+            }
+        }
+        len = mp_try_format_float(f, buf, buf_size, fmt, try_prec, sign);
+    }
+    return len;
 }
 
 #endif // MICROPY_FLOAT_IMPL != MICROPY_FLOAT_IMPL_NONE
