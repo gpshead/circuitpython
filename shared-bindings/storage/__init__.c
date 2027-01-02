@@ -25,7 +25,8 @@
 //| Some boards run an imported ``.mpy`` file straight from flash instead of copying it into RAM.
 //| Until the next reload, opening such a file for writing or removing it raises ``OSError``
 //| ``EACCES``, and writing to it through a file that was opened before the import raises ``OSError``
-//| ``EIO``.
+//| ``EIO``. When a USB host writes to it, the program stops first, even if
+//| `supervisor.runtime.autoreload <supervisor.Runtime.autoreload>` is ``False``.
 //|
 //| For more information regarding using the `storage` module, refer to the `CircuitPython
 //| Essentials Learn guide

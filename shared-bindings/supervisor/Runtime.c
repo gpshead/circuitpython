@@ -123,7 +123,12 @@ MP_PROPERTY_GETTER_FN(supervisor_runtime_safe_mode_reason_obj,
     supervisor_runtime_get_safe_mode_reason);
 
 //|     autoreload: bool
-//|     """Whether CircuitPython may autoreload based on workflow writes to the filesystem."""
+//|     """Whether CircuitPython may autoreload based on workflow writes to the filesystem.
+//|
+//|     **Limitations**: Some boards run an imported ``.mpy`` file straight from flash. When a USB host
+//|     writes to that file, the program stops even if ``autoreload`` is ``False``, because its code is
+//|     about to change. It then doesn't start again by itself.
+//|     """
 //|
 static mp_obj_t supervisor_runtime_get_autoreload(mp_obj_t self) {
     return mp_obj_new_bool(autoreload_is_enabled());

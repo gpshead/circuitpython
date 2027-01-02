@@ -737,7 +737,8 @@ CFLAGS += -DCIRCUITPY_STORAGE_EXTEND=$(CIRCUITPY_STORAGE_EXTEND)
 CIRCUITPY_STORAGE_MAP_FILE ?= 0
 CFLAGS += -DCIRCUITPY_STORAGE_MAP_FILE=$(CIRCUITPY_STORAGE_MAP_FILE)
 
-# Import a CIRCUITPY .mpy from its flash runs: its bytecode and strings stay in flash.
+# Import a CIRCUITPY .mpy from its flash runs: its bytecode and strings stay in flash. A port can
+# turn this on without storage.map_file(); it needs port_internal_flash_xip_address() too.
 CIRCUITPY_STORAGE_MAP_IMPORT ?= $(CIRCUITPY_STORAGE_MAP_FILE)
 CFLAGS += -DCIRCUITPY_STORAGE_MAP_IMPORT=$(CIRCUITPY_STORAGE_MAP_IMPORT)
 

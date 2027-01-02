@@ -72,12 +72,13 @@ void mp_reader_new_mem(mp_reader_t *reader, const byte *buf, size_t len, size_t 
 }
 
 const uint8_t *mp_reader_try_read_rom(mp_reader_t *reader, size_t len) {
-    // CIRCUITPY-CHANGE: a CIRCUITPY .mpy read from its flash runs
+    // CIRCUITPY-CHANGE: only a CIRCUITPY .mpy is read from flash
     #if CIRCUITPY_STORAGE_MAP_IMPORT
-    if (reader->readbyte == storage_map_reader_readbyte) {
-        return storage_map_reader_try_read_rom(reader->data, len);
+    if (reader->readbyte != storage_map_reader_readbyte) {
+        return NULL;
     }
-    #endif
+    return storage_map_reader_try_read_rom(reader->data, len);
+    #else
     if (reader->readbyte != mp_reader_mem_readbyte) {
         return NULL;
     }
@@ -88,6 +89,7 @@ const uint8_t *mp_reader_try_read_rom(mp_reader_t *reader, size_t len) {
     const uint8_t *data = m->cur;
     m->cur += len;
     return data;
+    #endif
 }
 
 #if MICROPY_READER_POSIX

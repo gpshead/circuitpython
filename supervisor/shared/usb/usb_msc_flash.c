@@ -18,9 +18,11 @@
 #include "shared-bindings/microcontroller/__init__.h"
 #include "shared-bindings/storage/__init__.h"
 #include "shared-module/storage/__init__.h"
+#include "supervisor/background_callback.h"
 #include "supervisor/filesystem.h"
 #include "supervisor/shared/reload.h"
 #include "supervisor/shared/settings.h"
+#include "supervisor/shared/tick.h"
 
 #define MSC_FLASH_BLOCK_SIZE    512
 
@@ -226,7 +228,12 @@ static void restart_after_write(void) {
     autoreload_resume(AUTORELOAD_SUSPEND_USB);
     autoreload_trigger();
 }
+#endif
 
+#define DEFER_IMPORT_WRITES (CIRCUITPY_STORAGE_MAP_IMPORT && !CIRCUITPY_USB_MSC_BUSY_WRITES)
+
+// MSC is one command at a time, so a new command means the host gave up on a waiting write.
+#if DEFER_IMPORT_WRITES
 // A write held back until the VM stops; TinyUSB keeps buffer untouched until it completes.
 static struct {
     uint8_t *buffer;
@@ -234,11 +241,55 @@ static struct {
     uint32_t bufsize;
 } deferred_write;
 
-// MSC is one command at a time, so a new command means the host gave up on the held write.
 // TinyUSB reuses the buffer for every command, so the write must not be applied later.
 #define DROP_DEFERRED_WRITE() (deferred_write.buffer = NULL)
+#elif CIRCUITPY_USB_MSC_BUSY_WRITES
+// When the write first had to wait for the program to stop, or 0 if none waits.
+static uint32_t busy_since;
+
+#define DROP_DEFERRED_WRITE() (busy_since = 0)
 #else
 #define DROP_DEFERRED_WRITE()
+#endif
+
+#if CIRCUITPY_USB_MSC_BUSY_WRITES
+// Computers give up after about 30 seconds. Finally blocks and context managers get the first 5.
+#define BUSY_WRITE_GRACE_MS 5000
+
+bool usb_msc_write_overdue(void) {
+    // busy_since is odd, so make the time odd too: it must not look earlier.
+    return busy_since != 0 && (supervisor_ticks_ms32() | 1) - busy_since >= BUSY_WRITE_GRACE_MS;
+}
+
+static background_callback_t busy_callback;
+
+// Let TinyUSB offer the write again when it is overdue. When the VM stops, stop_mp() does. Asking
+// all the time would leave the program little time to clean up.
+static void wait_until_overdue(void *unused) {
+    if (usb_msc_write_overdue()) {
+        usb_background_schedule();
+    } else if (busy_since != 0) {
+        background_callback_add(&busy_callback, wait_until_overdue, NULL);
+    }
+}
+
+// Called every time that the write is offered. Ask the program to stop once. When the write is
+// overdue keep asking, because a program with a bare except can catch the first request. A program
+// that has ended may still be closing its files: leave it alone.
+static void stop_program_for_write(void) {
+    restart_after_write();
+    if (busy_since == 0) {
+        busy_since = supervisor_ticks_ms32() | 1;
+        if (autoreload_pending()) {
+            return;                             // a stop has been asked for already
+        }
+    } else if (!usb_msc_write_overdue()) {
+        return;
+    }
+    if (program_is_running()) {
+        reload_initiate(RUN_REASON_AUTO_RELOAD);
+    }
+}
 #endif
 
 static void _usb_msc_uneject(void) {
@@ -392,7 +443,7 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buff
     return block_count * MSC_FLASH_BLOCK_SIZE;
 }
 
-#if CIRCUITPY_STORAGE_MAP_IMPORT
+#if DEFER_IMPORT_WRITES
 void usb_msc_finish_deferred_write(void) {
     common_hal_mcu_disable_interrupts();        // the USB task may drop it meanwhile
     uint8_t *buffer = deferred_write.buffer;
@@ -415,7 +466,16 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
     if (autoreload_pending()) {
         restart_after_write();
     }
+    #endif
 
+    #if CIRCUITPY_USB_MSC_BUSY_WRITES
+    // An imported .mpy runs from these blocks, so stop the VM before they change.
+    if (lun == 0 && storage_map_import_uses_blocks(lba, bufsize / MSC_FLASH_BLOCK_SIZE)) {
+        stop_program_for_write();
+        wait_until_overdue(NULL);
+        return TUD_MSC_RET_BUSY;
+    }
+    #elif DEFER_IMPORT_WRITES
     // An imported .mpy runs from these blocks, so stop the VM before they change. On ports with
     // a USB task the VM may be clearing the import list, so check and hold in one step.
     common_hal_mcu_disable_interrupts();

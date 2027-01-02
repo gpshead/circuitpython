@@ -19,7 +19,7 @@
 #include "supervisor/filesystem.h"
 #include "supervisor/flash.h"
 #include "supervisor/shared/reload.h"
-#if CIRCUITPY_STORAGE_MAP_FILE
+#if CIRCUITPY_STORAGE_MAP
 #include "extmod/vfs_fat.h"
 #include "lib/oofatfs/ff.h"
 #include "py/objarray.h"
@@ -296,7 +296,7 @@ void common_hal_storage_erase_filesystem(bool extended) {
     // We won't actually get here, since we're resetting.
 }
 
-#if CIRCUITPY_STORAGE_MAP_FILE
+#if CIRCUITPY_STORAGE_MAP
 // Flash mappings can outlive the Python VM, so read this setting only at boot.
 static bool storage_map_file_enabled = true;
 
@@ -306,18 +306,23 @@ void storage_map_file_init(void) {
     #endif
 }
 
-// Start clusters of the files mapped since the VM started; a write to one of them is refused
-// until reload.
+#if CIRCUITPY_STORAGE_MAP_FILE
+// Start clusters of the files that storage.map_file() mapped since the VM started; a write to one
+// of them is refused until reload.
 MP_REGISTER_ROOT_POINTER(mp_obj_t storage_mapped_files);
+#endif
 
 #if CIRCUITPY_STORAGE_MAP_IMPORT
-// Readers of the .mpy files imported in place, linked through next_reader. They stay
-// until reload: their runs are in use.
+// The drive blocks of the .mpy files imported in place: import_blocks_t, up to one with count 0.
+// They are in use until reload, so a write to one of them is refused.
 MP_REGISTER_ROOT_POINTER(void *storage_mapped_imports);
+static bool imports_use_blocks(uint32_t lba, uint32_t end);
 #endif
 
 void storage_map_file_reset(void) {
+    #if CIRCUITPY_STORAGE_MAP_FILE
     MP_STATE_VM(storage_mapped_files) = MP_OBJ_NULL;
+    #endif
     // A held workflow write may ask for a reload after the VM has already stopped. Drop
     // that request: left pending, it makes the BLE workflow drop its replies.
     MP_STATE_THREAD(mp_pending_exception) = MP_OBJ_NULL;
@@ -325,13 +330,17 @@ void storage_map_file_reset(void) {
     common_hal_mcu_disable_interrupts();        // the USB task may be checking the list
     MP_STATE_VM(storage_mapped_imports) = NULL;
     common_hal_mcu_enable_interrupts();
-    #if CIRCUITPY_USB_DEVICE && CIRCUITPY_USB_MSC
+    #if CIRCUITPY_USB_DEVICE && CIRCUITPY_USB_MSC && !CIRCUITPY_USB_MSC_BUSY_WRITES
     usb_msc_finish_deferred_write();            // the code it would have overwritten is gone
     #endif
     #endif
 }
 
+#if CIRCUITPY_STORAGE_MAP_FILE
 static bool mapped_files_contain(DWORD sclust) {
+    if (MP_STATE_VM(storage_mapped_files) == MP_OBJ_NULL) {
+        return false;
+    }
     mp_obj_list_t *mapped = MP_OBJ_TO_PTR(MP_STATE_VM(storage_mapped_files));
     for (size_t i = 0; i < mapped->len; i++) {
         if (MP_OBJ_SMALL_INT_VALUE(mapped->items[i]) == (mp_int_t)sclust) {
@@ -349,14 +358,18 @@ static void mapped_files_add(DWORD sclust) {
         mp_obj_list_append(MP_STATE_VM(storage_mapped_files), MP_OBJ_NEW_SMALL_INT(sclust));
     }
 }
+#endif
+
+static uint32_t cluster_to_sector(FATFS *fatfs, DWORD cluster) {
+    return fatfs->database + (cluster - 2) * fatfs->csize;
+}
 
 // Not inlined into its raising wrapper: the supervisor file writers call it too.
 MP_NOINLINE bool storage_map_file_in_use(fs_user_mount_t *vfs, const char *path) {
     // A bare fs_user_mount_t (e.g. an SD card mount) shares the supervisor_vfs_t
     // prefix, so the cast is safe. If CIRCUITPY is littlefs, the FAT mount can
     // never be the CIRCUITPY mount, so no mapped file can match either.
-    if (MP_STATE_VM(storage_mapped_files) == MP_OBJ_NULL ||
-        (supervisor_vfs_t *)vfs != filesystem_circuitpy()) {
+    if ((supervisor_vfs_t *)vfs != filesystem_circuitpy()) {
         return false;
     }
     FIL fp;
@@ -365,7 +378,18 @@ MP_NOINLINE bool storage_map_file_in_use(fs_user_mount_t *vfs, const char *path)
     }
     DWORD sclust = fp.obj.sclust;
     f_close(&fp);
-    return mapped_files_contain(sclust);
+    #if CIRCUITPY_STORAGE_MAP_IMPORT
+    uint32_t sector = cluster_to_sector(&vfs->fatfs, sclust);
+    if (imports_use_blocks(sector, sector + 1)) {
+        return true;
+    }
+    #endif
+    #if CIRCUITPY_STORAGE_MAP_FILE
+    if (mapped_files_contain(sclust)) {
+        return true;
+    }
+    #endif
+    return false;
 }
 
 void storage_map_file_check_writable(fs_user_mount_t *vfs, const char *path) {
@@ -375,7 +399,7 @@ void storage_map_file_check_writable(fs_user_mount_t *vfs, const char *path) {
 }
 #endif
 
-#if CIRCUITPY_STORAGE_MAP_FILE
+#if CIRCUITPY_STORAGE_MAP
 int storage_map_runs(mp_obj_t file_in, storage_map_run_fn_t fn, void *ctx) {
     if (!storage_map_file_enabled) {
         return MP_EOPNOTSUPP;
@@ -407,7 +431,7 @@ int storage_map_runs(mp_obj_t file_in, storage_map_run_fn_t fn, void *ctx) {
     // mapping is not contiguous, e.g. at the seam of a drive that spans two flash partitions.
     size_t nruns = (size_t)((tbl[0] - 2) / 2);
     for (size_t i = 0; i < nruns && left > 0; i++) {
-        DWORD sector = fatfs->database + (tbl[2 + 2 * i] - 2) * fatfs->csize;
+        DWORD sector = cluster_to_sector(fatfs, tbl[2 + 2 * i]);
         FSIZE_t span = (FSIZE_t)tbl[1 + 2 * i] * fatfs->csize * FF_MIN_SS;
         if (span > left) {
             span = left;                        // the last run is clipped to the dir-entry size
@@ -430,7 +454,9 @@ int storage_map_runs(mp_obj_t file_in, storage_map_run_fn_t fn, void *ctx) {
     }
     return left != 0 ? MP_EIO : 0;              // chain shorter than the dir-entry size: corrupt
 }
+#endif
 
+#if CIRCUITPY_STORAGE_MAP_FILE
 static void append_view(void *views, const uint8_t *addr, size_t len, uint32_t block) {
     // read-only: a stray write raises instead of silently hitting the flash window
     mp_obj_list_append(MP_OBJ_FROM_PTR(views), mp_obj_new_memoryview('B', len, (void *)addr));
@@ -472,8 +498,7 @@ typedef struct {
     uint32_t block;             // first drive block, for the USB write guard
 } map_run_t;
 
-typedef struct _map_reader_t {
-    struct _map_reader_t *next_reader;  // the import before this one
+typedef struct {
     const uint8_t *cur;
     const uint8_t *end;         // end of the current run
     size_t next_run;            // index of the run after the current one
@@ -481,14 +506,13 @@ typedef struct _map_reader_t {
     map_run_t runs[];
 } map_reader_t;
 
-static void count_run(void *ctx, const uint8_t *addr, size_t len, uint32_t block) {
-    (*(size_t *)ctx)++;
-}
-
 static void add_run(void *ctx, const uint8_t *addr, size_t len, uint32_t block) {
-    map_reader_t *r = ctx;
-    r->runs[r->run_count] = (map_run_t) {addr, len, block};
-    r->run_count++;
+    map_reader_t **reader = ctx;
+    size_t n = (*reader)->run_count;
+    map_reader_t *r = m_realloc(*reader, sizeof(map_reader_t) + (n + 1) * sizeof(map_run_t));
+    r->runs[n] = (map_run_t) {addr, len, block};
+    r->run_count = n + 1;
+    *reader = r;
 }
 
 // Steps to the next run when the current one is used up. False at the end of the file.
@@ -526,17 +550,46 @@ const uint8_t *storage_map_reader_try_read_rom(void *data, size_t len) {
     return addr;
 }
 
+// What is kept of a run once its file has been loaded.
+typedef struct {
+    uint16_t first;
+    uint16_t count;
+} import_blocks_t;
+
 // True if an imported .mpy uses any of the drive blocks from lba up to end.
 static bool imports_use_blocks(uint32_t lba, uint32_t end) {
-    for (map_reader_t *r = MP_STATE_VM(storage_mapped_imports); r != NULL; r = r->next_reader) {
-        for (size_t j = 0; j < r->run_count; j++) {
-            const map_run_t *run = &r->runs[j];
-            if (run->block < end && lba < run->block + (run->len + FF_MIN_SS - 1) / FF_MIN_SS) {
-                return true;
-            }
+    const import_blocks_t *b = MP_STATE_VM(storage_mapped_imports);
+    for (; b != NULL && b->count != 0; b++) {
+        if (b->first < end && lba < (uint32_t)b->first + b->count) {
+            return true;
         }
     }
     return false;
+}
+
+// Adds the runs of a file to storage_mapped_imports. False if a block number doesn't fit.
+static bool keep_import_blocks(const map_reader_t *r) {
+    import_blocks_t *old = MP_STATE_VM(storage_mapped_imports);
+    size_t n = 0;
+    while (old != NULL && old[n].count != 0) {
+        n++;
+    }
+    import_blocks_t *all = m_new0(import_blocks_t, n + r->run_count + 1);
+    if (n > 0) {
+        memcpy(all, old, n * sizeof(*all));
+    }
+    for (size_t i = 0; i < r->run_count; i++) {
+        uint32_t count = (r->runs[i].len + FF_MIN_SS - 1) / FF_MIN_SS;
+        if (r->runs[i].block + count > UINT16_MAX) {
+            return false;
+        }
+        all[n + i] = (import_blocks_t) {r->runs[i].block, count};
+    }
+    common_hal_mcu_disable_interrupts();        // the USB task may be checking the old ones
+    MP_STATE_VM(storage_mapped_imports) = all;
+    common_hal_mcu_enable_interrupts();
+    m_del(import_blocks_t, old, n + 1);
+    return true;
 }
 
 bool storage_map_import_uses_blocks(uint32_t lba, uint32_t count) {
@@ -556,7 +609,8 @@ bool storage_map_import_in_use(fs_user_mount_t *vfs, uint32_t sector, uint32_t c
 }
 
 static void map_reader_close(void *data) {
-    // Kept in storage_mapped_imports until reload.
+    map_reader_t *r = data;
+    m_del_var(map_reader_t, runs, map_run_t, r->run_count, r);
 }
 
 bool storage_map_file_reader(mp_reader_t *reader, qstr filename) {
@@ -570,19 +624,10 @@ bool storage_map_file_reader(mp_reader_t *reader, qstr filename) {
         MP_OBJ_NEW_QSTR(MP_QSTR_rb),
     };
     mp_obj_t file = mp_vfs_open(MP_ARRAY_SIZE(args), &args[0], (mp_map_t *)&mp_const_empty_map);
-    map_reader_t *r = NULL;
-    size_t n = 0;
-    if (storage_map_runs(file, count_run, &n) == 0 && n > 0) {
-        r = m_new_obj_var(map_reader_t, runs, map_run_t, n);
-        r->cur = r->end = NULL;
-        r->next_run = r->run_count = 0;
-        storage_map_runs(file, add_run, r);
-        mapped_files_add(((pyb_file_obj_t *)MP_OBJ_TO_PTR(file))->fp.obj.sclust);
-        r->next_reader = MP_STATE_VM(storage_mapped_imports);
-        MP_STATE_VM(storage_mapped_imports) = r;
-    }
+    map_reader_t *r = m_malloc0(sizeof(map_reader_t));
+    bool mapped = storage_map_runs(file, add_run, &r) == 0 && r->run_count > 0;
     mp_stream_close(file);
-    if (r == NULL) {
+    if (!mapped || !keep_import_blocks(r)) {
         return false;
     }
     reader->data = r;

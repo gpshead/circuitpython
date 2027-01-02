@@ -450,6 +450,12 @@ uint32_t serial_write_substring(const char *text, uint32_t length) {
             if (cpu_interrupt_active()) {
                 break;
             }
+            #if CIRCUITPY_USB_MSC_BUSY_WRITES
+            // A terminal that doesn't read must not keep the program from stopping for a write.
+            if (usb_msc_write_overdue()) {
+                break;
+            }
+            #endif
             usb_background();
         }
     }
