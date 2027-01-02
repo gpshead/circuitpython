@@ -299,7 +299,9 @@ static inline void mp_module_context_alloc_tables(mp_module_context_t *context, 
     size_t no = n_obj;
     mp_uint_t *mem = m_new(mp_uint_t, nq + no);
     context->constants.qstr_table = (qstr_short_t *)mem;
-    context->constants.obj_table = (mp_obj_t *)(mem + nq);
+    // Without objects, mem + nq could be the start of the next block on the heap, and keep the GC
+    // from freeing it.
+    context->constants.obj_table = no == 0 ? NULL : (mp_obj_t *)(mem + nq);
     #else
     if (n_obj == 0) {
         context->constants.obj_table = NULL;
